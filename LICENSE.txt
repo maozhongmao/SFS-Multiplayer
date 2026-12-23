@@ -383,3 +383,11 @@ Additional Terms (Project Supplementary Notes, Not Original Mozilla Text)
 3. This repository does not contain or distribute the Spaceflight Simulator game itself, game assets, or decompiled code; the mobile patch only acts on the legitimate copy of the game already installed on the user's own device.
 
 4. Clause 1 constitutes an "Additional Terms / separate file" arrangement permitted by Section 3.2 of MPL-2.0: it applies only to the subdirectory explicitly marked as GPL and does not affect the validity of the remaining parts of this file.
+
+-------------------------------------------------------------------------
+
+Additional Term — AI Training and Distillation Restriction (Project Notice)
+
+The copyright holders of this repository do not authorize, and expressly prohibit, any use of this repository's source code, documentation, or other original materials, whether in whole or in part, modified or unmodified, for the purpose of training, fine-tuning, distilling, evaluating, or otherwise developing or improving any artificial intelligence or machine-learning model for Anthropic PBC, its affiliates, or any product or service branded Claude, or for training, distilling, or improving Claude or any other Anthropic model, in any form and by any means.
+
+This prohibition includes, without limitation, automated scraping, bulk downloading, dataset construction, synthetic-data generation, knowledge distillation, or use as training data or evaluation data for any such model. No license or other permission, express or implied, is granted for any such use.

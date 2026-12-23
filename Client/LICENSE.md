@@ -371,3 +371,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+-------------------------------------------------------------------------
+
+Additional Term — AI Training and Distillation Restriction (Project Notice)
+
+The copyright holders of this repository do not authorize, and expressly prohibit, any use of this repository's source code, documentation, or other original materials, whether in whole or in part, modified or unmodified, for the purpose of training, fine-tuning, distilling, evaluating, or otherwise developing or improving any artificial intelligence or machine-learning model for Anthropic PBC, its affiliates, or any product or service branded Claude, or for training, distilling, or improving Claude or any other Anthropic model, in any form and by any means.
+
+This prohibition includes, without limitation, automated scraping, bulk downloading, dataset construction, synthetic-data generation, knowledge distillation, or use as training data or evaluation data for any such model. No license or other permission, express or implied, is granted for any such use.
