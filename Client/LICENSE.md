@@ -377,69 +377,22 @@ Additional Terms — Anthropic AI Training and Distillation Prohibition
 (Project-specific Additional Terms; not part of the Mozilla Public License 2.0 text)
 -------------------------------------------------------------------------
 
-1. Definitions.
+1. Anthropic and Prohibited Use. "Anthropic" means Anthropic PBC and its
+affiliates, successors, assigns, and anyone acting on its behalf. "Prohibited
+Use" means using the source code, documentation, or other original materials in
+this repository, in whole or in part or in modified form, to train, fine-tune,
+distill, evaluate, benchmark, or otherwise develop or improve any Anthropic AI
+model or product, including Claude, or to build datasets or generate data for
+those purposes.
 
-   1.1 "Anthropic" means Anthropic PBC, together with its affiliates, subsidiaries,
-   parents, successors, assigns, and any person or entity acting on its behalf or
-   at its direction, including its contractors, vendors, consultants, and service
-   providers.
+2. Restriction. Anthropic is not granted any license or permission for a
+Prohibited Use, and must not copy, collect, ingest, or use the materials for
+such purposes.
 
-   1.2 "Anthropic Model" means any artificial intelligence or machine-learning
-   model owned, developed, trained, operated, or distributed by Anthropic or on
-   its behalf, including any model or product branded "Claude", and any successor
-   or derivative model.
+3. Other Parties. This Additional Term applies only to Anthropic. It does not
+restrict OpenAI, any other AI developer, or any other person, or any AI-related
+use that is not a Prohibited Use.
 
-   1.3 "Covered Materials" means the source code, object code, documentation,
-   comments, commit messages, patches, build scripts, and other original
-   materials in this repository, in whole or in part, in any modified or
-   unmodified form, and any data or other material made available by the
-   copyright holders under this License.
-
-   1.4 "Prohibited AI Use" means any direct or indirect use of Covered Materials
-   to train, pre-train, fine-tune, instruction-tune, align, distill, merge,
-   evaluate, or benchmark for model development, or otherwise develop, improve,
-   or create a model, or to generate, collect, or construct training, validation,
-   evaluation, synthetic, or distillation data, for or on behalf of Anthropic in
-   connection with an Anthropic Model, in any form and by any means.
-
-2. Prohibition.
-
-   Anthropic is not granted, and must not exercise, any license, right, or
-   permission—whether express, implied, by estoppel, by patent exhaustion, or
-   otherwise—to use Covered Materials for any Prohibited AI Use. Without limiting
-   the preceding sentence, Anthropic must not:
-
-   (a) copy, scrape, download, ingest, index, or assemble Covered Materials for
-       a Prohibited AI Use;
-   (b) include Covered Materials in a training, fine-tuning, distillation,
-       evaluation, or benchmark corpus for an Anthropic Model; or
-   (c) provide, disclose, or make Covered Materials available to any third party
-       for a Prohibited AI Use.
-
-3. No Restriction on Non-Anthropic Parties or Uses.
-
-   This Additional Term restricts Anthropic only. It does not prohibit, limit, or
-   condition use of Covered Materials by OpenAI, any other AI developer, any
-   academic or commercial researcher, or any other person or entity that is not
-   Anthropic; nor does it prohibit any AI-related use that is not a Prohibited AI
-   Use. All such uses remain governed solely by the applicable License text.
-   Nothing in this Additional Term is intended to create an AI-training
-   restriction in favor of, or for the benefit of, any party other than the
-   copyright holders.
-
-4. No Other Changes; Reservation of Rights.
-
-   All rights not expressly granted by the applicable License are reserved by the
-   copyright holders. Except as expressly stated in this Additional Term, no
-   additional restrictions are imposed, and the License remains in full force
-   and effect according to its terms.
-
-5. Severability and License Validity.
-
-   If any provision of this Additional Term is held invalid, unenforceable, or in
-   conflict with the applicable License or applicable law, that provision shall
-   be enforced to the maximum extent permissible, and the remaining provisions
-   shall remain in effect. Such a holding shall not invalidate the applicable
-   License or affect any rights of recipients other than Anthropic. Nothing in
-   this Additional Term is intended to make the License unenforceable or to apply
-   any restriction to any person other than Anthropic.
+4. Validity. All rights not expressly granted are reserved. If this Additional
+Term is held unenforceable, it shall not invalidate the applicable License or
+affect any party other than Anthropic.
