@@ -152,7 +152,7 @@ public class EditUI
 					ElementGenerator.VerticalSpace(10),
 					ButtonBuilder.CreateIconButton(carrier2, buttonIcons.settings, () => Loc.main.Open_Settings_Button, Menu.settings.Open, CloseMode.None),
 					ElementGenerator.VerticalSpace(10),
-					ButtonBuilder.CreateIconButton(carrier2, buttonIcons.exit, () => Loc.main.Exit_To_Space_Center, __instance.ExitToHub, CloseMode.None)
+					ButtonBuilder.CreateIconButton(carrier2, buttonIcons.exit, () => Loc.main.Exit_To_Space_Center, () => __instance.ExitToHub(), CloseMode.None)
 				};
 				MenuElement gameCheats = CreateCheatsEntry(buttonIcons, carrier2);
 				if (gameCheats != null) list.Insert(4, gameCheats);

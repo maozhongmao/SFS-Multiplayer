@@ -206,7 +206,7 @@ namespace MultiplayerSFS.Mod
                 new SandboxSettings.Data());
             typeof(WorldBaseManager).GetMethod("EnterWorld", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(
                 Base.worldBase,
-                new object[] { null, settings, (Action)Base.sceneLoader.LoadHubScene });
+                new object[] { null, settings, (Action)(() => Base.sceneLoader.LoadHubScene()) });
         }
 
         // 世界进入超时：留在加载屏上重试。由 LocalManager.Update 每帧盯着计时器调用。

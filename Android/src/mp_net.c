@@ -277,6 +277,7 @@ static void rr_parse_create(const unsigned char* p, int nbytes, int* out_lid, in
           /* v161: 鍙橀噺瀛楀吀蹇呴』鐪熸钀藉湴锛堢噧鏂?鐢甸噺/甯?鐫€闄嗚吙鐘舵€佸叏闈犲畠锛夛紝
            * 瓒呭嚭鏈湴瀹归噺鏃朵粛鎸夋牸寮忚瀹屼涪寮冿紝閬垮厤鍋忕Щ閿欎綅銆?*/
           int n = br_i32(&r); if(n < 0 || n > 4096) n = 0;
+          if(i<3){ char vd[180]; snprintf(vd,sizeof(vd),"mp: VARDBG part%d name='%s' bit=%d nNum=%d",i,pt->name,r.bit,n); mp_log(vd); }
           for(k=0;k<n;k++){
               char kb[64]; br_str(&r, kb, sizeof(kb)); double dv = br_f64(&r);
               if(k < MP_RV_NUM){ snprintf(pt->nv[k].name,sizeof(pt->nv[k].name),"%s",kb); pt->nv[k].v = dv; }
@@ -294,6 +295,7 @@ static void rr_parse_create(const unsigned char* p, int nbytes, int* out_lid, in
               if(k < MP_RV_TXT){ snprintf(pt->xv[k].name,sizeof(pt->xv[k].name),"%s",kb); snprintf(pt->xv[k].val,sizeof(pt->xv[k].val),"%s",vb); }
               pt->nxv = (k < MP_RV_TXT) ? (k+1) : pt->nxv;
           }
+          if(i<3){ char vd[180]; snprintf(vd,sizeof(vd),"mp: VARDBG part%d recorded nnv=%d ntv=%d nxv=%d bit=%d",i,pt->nnv,pt->ntv,pt->nxv,r.bit); mp_log(vd); }
           if(!br_bool(&r)){                        /* burns */
               (void)br_f32(&r); (void)br_f32(&r); (void)br_f32(&r);
               { char tb[64]; br_str(&r, tb, sizeof(tb)); br_str(&r, tb, sizeof(tb)); }
@@ -843,20 +845,27 @@ static int mp_send_control(int rocket_id){
 }
 
 static void mp_log_ack(const unsigned char* ack, int n){
-    char b[256];
-    if(n < 8) return;
-    const unsigned char* p = ack;
+    char b[320];
+    if(n < 12) return;
+    const unsigned char* p = ack; const unsigned char* end = ack + n;
     unsigned magic = r_u32(p); p += 4;
     unsigned ver   = r_u32(p); p += 4;
-    int pid = (int)r_u32(p); p += 4;
+    int pid = (p + 4 <= end) ? (int)r_u32(p) : -1; p += 4;
     double period = 0, chatcd = 0, wtime = 0, stime = 0;
-    if(p + 8 <= ack + n){ period = (double)0; unsigned long long bits=r_u64(p); memcpy(&period,&bits,8); p += 8; }
-    if(p + 8 <= ack + n){ unsigned long long bits=r_u64(p); memcpy(&chatcd,&bits,8); p += 8; }
-    if(p + 8 <= ack + n){ unsigned long long bits=r_u64(p); memcpy(&wtime,&bits,8); p += 8; }
-    if(p + 8 <= ack + n){ unsigned long long bits=r_u64(p); memcpy(&stime,&bits,8); p += 8; }
-    if (wtime > 0.0) { g_server_world_time = wtime; g_have_world_time = 1; }   /* v97 */
-    snprintf(b,sizeof(b),"mp: HANDSHAKE OK magic=%08x ver=%u playerId=%d worldTime=%.2f period=%.3f\n",
-             magic, ver, pid, wtime, period);
+    unsigned long long bits;
+    if(p + 8 <= end){ bits=r_u64(p); memcpy(&period,&bits,8); p += 8; }
+    if(p + 8 <= end){ bits=r_u64(p); memcpy(&chatcd,&bits,8); p += 8; }
+    if(p + 8 <= end){ bits=r_u64(p); memcpy(&wtime,&bits,8); p += 8; }
+    if(p + 8 <= end){ bits=r_u64(p); memcpy(&stime,&bits,8); p += 8; }
+    unsigned diff = 0; char solar[64] = "";
+    if(p < end) diff = *p++;
+    if(p + 4 <= end){ unsigned l=r_u32(p); p += 4; if(l < sizeof(solar) && p + l <= end){ memcpy(solar,p,l); solar[l]=0; } if(p + l <= end) p += l; else p = end; }
+    /* 新握手：HelloAck 本身即 JoinResponse，后面还有 udp_session_token / resume_token 两个长度前缀字符串，当前 KCP 直连无需保存。 */
+    for(int i=0;i<2;i++){ if(p + 4 <= end){ unsigned l=r_u32(p); p += 4; if(p + l <= end) p += l; else p = end; } }
+    if (wtime > 0.0) { g_server_world_time = wtime; g_have_world_time = 1; }
+    if (magic == 0x31465353u) g_joined = 1;
+    snprintf(b,sizeof(b),"mp: HANDSHAKE OK magic=%08x ver=%u playerId=%d worldTime=%.2f period=%.3f diff=%u solar='%s' joined=%d\n",
+             magic, ver, pid, wtime, period, diff, solar, g_joined);
     mp_log(b);
 }
 
@@ -950,17 +959,7 @@ static void* mp_thread(void* arg){
                 if(payloadBits < 0 || payloadBits > (len - 9) * 8) continue;
                 int plen = (payloadBits + 7) / 8;
                 g_last_rx_ms = mp_now_ms();
-                if(!got_ack && kind == 2 /*HelloAck*/){
-                    mp_log_ack(f + 13, plen);
-                    got_ack = 1;
-                    /* 绔嬪埢鍙戜笟鍔″寘 JoinRequest(type=0) 瀹屾垚 auth */
-                    unsigned char jp[256]; int jn = build_join_request(jp, sizeof(jp), "android", "", "");
-                    if(jn > 0){
-                        unsigned char jf[300]; int jfn = build_frame(jf, sizeof(jf), 3 /*Packet*/, 1, jp, jn);
-                        send_msg(jf, jfn);
-                        mp_log("mp: join request sent\n");
-                    } else mp_log("mp: build join failed\n");
-                } else if(kind == 3 /*Packet*/ && plen > 0){
+                if(!got_ack && kind == 2 /*HelloAck*/){ mp_log_ack(f+13, plen); got_ack = 1; /* v218: new protocol HelloAck IS JoinResponse, no extra JoinRequest */ } else if(kind == 3 /*Packet*/ && plen > 0){
                     int ptype = f[13];
                     if(ptype == 1 /*JoinResponse*/){
                         const unsigned char* q = f + 14;

@@ -2,7 +2,7 @@
 // v43: 参考实现路线 — NOJ drawer Open()+Draw* ; v41: probe mode — no overlay button; auto-summon the cloned '多人联机' button when the main menu is ready; click -> login page.
 //   * the direct UnityEngine.Object.Instantiate call is DEAD (v28/v29: it dies inside libunity
 //     because an internal lookup returns NULL) - so let the game's own managed code do it.
-//   * panel class = obfuscated NOJZIZCFSEXSUEEX  = the SFS.UI.ModGUI window class;
+//   * panel class = obfuscated AGYEIUAMPZTHSWGI  = the SFS.UI.ModGUI window class;
 //     methods keep their names: DrawFullButton(int,string,Action,bool) RVA 0x18DDCF8.
 //   * keeps the v22/v26 IL2CPP plumbing + WorldTime.Update main-thread hook
 //   * adds the v27 Android overlay button, but the button does NOT draw our UI any more:
@@ -29,7 +29,8 @@
 #include <stdlib.h>
 #include <unwind.h>
 #include "mp_types.h"
-#define SFSMP_VERSION "2.1.5.0"   /* batch A: 5 features */
+static unsigned long long v238_now_ms(void){ struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts); return (unsigned long long)ts.tv_sec*1000ull + (unsigned long long)ts.tv_nsec/1000000ull; }
+#define SFSMP_VERSION "2.1.5.0-1151port38"   /* batch A: 5 features */
 
 /* v129: 数据目录运行时化 —— 共存版（改过包名）的 /sdcard/Android/data/<包名>/files 和官方不是同一个，
  * 写死官方包名会导致新包里探针/配置全部静默失效（不同 uid 根本写不进去）。 */
@@ -226,15 +227,22 @@ static volatile int g_do_clone = 0;
 static int g_offName = -1, g_offLoc = -1;
 static void* g_locCls = NULL;
 static fn_ri g_ri=NULL; static fn_alg g_alg=NULL; static fn_unbox g_unbox=NULL; static fn_schars g_schars=NULL;
+static unsigned char g_findIncFalse=0;
+static void* find_active_objects(void* type){
+    if(!g_ri || !g_findMethod || !type) return NULL;
+    void* p[2]; p[0]=type; p[1]=&g_findIncFalse; void* e=NULL;
+    void* arr=g_ri(g_findMethod,NULL,p,&e);
+    return (!e && arr) ? arr : NULL;
+}
 static volatile int g_frame = 0;
 static volatile int g_ready = 0;
 static volatile int g_scene_done = 0;
 static uintptr_t g_base = 0;
 
-#define RVA_GET_NAME 0x2FC1138ULL
-#define RVA_SET_NAME 0x2FC1280ULL
-#define RVA_INST_3   0x2FC1B58ULL
-#define RVA_INST_1   0x2FC19C4ULL
+#define RVA_GET_NAME 0x3272AE0ULL
+#define RVA_SET_NAME 0x3272C28ULL
+#define RVA_INST_3   0x3273500ULL
+#define RVA_INST_1   0x327336CULL
 
 /* ---- JNI / Android side (from v27) ---- */
 static JavaVM* g_vm = NULL;
@@ -268,7 +276,10 @@ static void* g_leCls=NULL, *g_typeLE=NULL;
 static void* g_mLeGetPrefW=NULL, *g_mLeSetPrefW=NULL, *g_mLeGetPrefH=NULL, *g_mLeSetPrefH=NULL;
 static void* g_mAddComponent=NULL;
 static void* g_mGetRect=NULL;
+static void* g_v212UiImg=NULL, *g_v212TmpImg=NULL, *g_v212TmpCls=NULL, *g_v212TmpType=NULL, *g_v212ImgCls=NULL, *g_v212BtnCls=NULL, *g_v212ImgType=NULL, *g_v212BtnType=NULL; static int g_v212Tried=0;
+static void* g_v217TextCls=NULL, *g_v217TextType=NULL;
 static int g_offClick=-1, g_offHold=-1;
+static void v212_new_native_button(void);
 static volatile int g_pressed=0;
 static void mainmenu_button(void);
 static void page_show_login(void);
@@ -314,7 +325,7 @@ static void dump_scene(void){
     if (!g_typeRect || !g_mGetTransform || !g_mGetParent) { log_app("m5: no rect plumbing\n"); return; }
     void* params[1]; params[0] = g_typeRect;
     void* exc=NULL;
-    void* arr = g_ri(g_findMethod, NULL, params, &exc);
+    void* arr = find_active_objects(params[0]);
     if (exc || !arr) { log_app("m5: rect find failed\n"); return; }
     int n = (int)g_alg(arr);
     char b[200];
@@ -355,9 +366,9 @@ static void* g_srcBtn=NULL; static void* g_mEvtInvoke=NULL; static int g_autoSta
 /* ---- v64: enter the world through the game's own scene loader ---- */
 static void* g_sceneLoaderCls=NULL, *g_typeSceneLoader=NULL, *g_mLoadWorldScene=NULL, *g_mLoadHubScene=NULL;
 /* v100: 进世界前把视角钉到发射台（PC 端 DivertLoading 同款：WorldView.main.SetViewLocation(Base.planetLoader.spaceCenter.LaunchPadLocation)）
- * WorldView = SFS.World.ZIMVTWPJZBTPPXSR，静态 main @0x0，SetViewLocation(Location) RVA 0x16CC208
- * Base = SFS.RQOFTSKFXWRDBQCA，planetLoader @0x40
- * planetLoader = SFS.WorldBase.YXHFAUIATGCKNHYQ，spaceCenter @0x60
+ * WorldView = SFS.World.VCITTKBBYXPJHPWC，静态 main @0x0，SetViewLocation(Location) RVA 0x16CC208
+ * Base = SFS.FGZWBJZIKYRZYKSD，planetLoader @0x40
+ * planetLoader = SFS.WorldBase.JKDZHCPNQUEXLZBM，spaceCenter @0x60
  * SpaceCenterData.LaunchPadLocation getter RVA 0x17AC594 */
 static void* g_worldViewCls=NULL, *g_worldViewMainField=NULL, *g_mSetViewLocation=NULL;
 static void* g_baseCls=NULL, *g_typeBase=NULL;
@@ -377,8 +388,13 @@ static int   g_offPcPlayer=-1, g_offPcHasCtrl=-1, g_offPcCamDist=-1;
 static int   player_controller_resolve(void);
 /* v109: 找"我自己的那枚火箭"时的诊断计数（只在变化时打日志，避免刷屏） */
 static int g_pickLogPrev=-99, g_pickLogN=-1;
-/* v70: 官方进世界链路 -> SFS.WorldBase.FAELUUBBVIPEYYXS.EnterWorld(string worldName, Action cb) RVA 0x16B1BD0 */
+/* v70: 官方进世界链路 -> SFS.WorldBase.AZPQLZXEQHZLMLBA.EnterWorld(string worldName, Action cb) RVA 0x16B1BD0 */
 static void* g_wbCls=NULL, *g_mEnterWorld=NULL;
+static void* g_mWorldRefCls=NULL, *g_mWorldRefCtor1=NULL, *g_mWorldRefLoadSet=NULL, *g_mLoadSolarSystem=NULL;
+static void* g_v221MsgCls=NULL;
+static void* g_v221SbxCls=NULL, *g_v221SbxMainField=NULL;
+static void* g_v221Wr=NULL, *g_v221Ws=NULL, *g_v221Wb=NULL, *g_v221Pl=NULL, *g_v222CareerCls=NULL, *g_v222CareerMainField=NULL;
+static int v221_begin_world(void);
 static volatile int g_enterTried=0, g_enterWait=0, g_enterFallback=0;
 static volatile int g_tmpWorldMade=0, g_loadWorldDone=0;   /* v97: 临时沙盒世界 / 已切过场景 */
 static void enter_world_fallback(void);
@@ -542,7 +558,7 @@ static void publish_local_pose(void){
         if(!needScan && (scanN++ % 60) == 0) needScan = 1;
         if(needScan){
             void* e0=NULL; void* p0[1]; p0[0]=g_rockType;
-            arr=g_ri(g_findMethod, NULL, p0, &e0);
+            arr=find_active_objects(p0[0]);
             if(!arr || e0) return;
             n=(int)g_alg(arr);
             if(n <= 0) return;
@@ -890,7 +906,7 @@ static void upload_structure(void* rocket){
 static void dump_rockets(void){
     void* params[1]; params[0] = g_typeObj;
     void* exc = NULL;
-    void* arr = g_ri(g_findMethod, NULL, params, &exc);
+    void* arr = find_active_objects(params[0]);
     if (exc || !arr) { log_app("m1: FindObjects failed\n"); return; }
     int n = (int)g_alg(arr);
     int shown = 0;
@@ -1012,7 +1028,7 @@ static void ui_clone(void){
     if (!g_typeRect || !g_mInstantiate || !g_mGetGO) { log_app("m5: missing plumbing\n"); return; }
     void* params[1]; params[0] = g_typeRect;
     void* exc=NULL;
-    void* arr = g_ri(g_findMethod, NULL, params, &exc);
+    void* arr = find_active_objects(params[0]);
     if (exc || !arr) { log_app("m5: rect find failed\n"); return; }
     int n = (int)g_alg(arr);
     void* srcComp = NULL;
@@ -1072,7 +1088,7 @@ static void ui_clone(void){
                 const char* nm=g_mn(mm);
                 if (!nm || strcmp(nm,"Instantiate")!=0) continue;
                 if (g_mig && g_mig(mm)) continue;
-                if ((int)((uintptr_t)(*(void**)mm) - (uintptr_t)g_base) == 0x2FC16F8){ m4 = mm; break; }
+                if ((int)((uintptr_t)(*(void**)mm) - (uintptr_t)g_base) == 0x32730A0){ m4 = mm; break; }
             }
         }
         if (!m4){ log_app("m5: no 4-arg Instantiate\n"); return; }
@@ -1186,7 +1202,7 @@ static void log_tree(void* tr, const char* tag){
 }
 
 
-/* ---------- v44b: native text-input dialog (DEOTNULUBFZWSSUA.textInput) ---------- */
+/* ---------- v44b: native text-input dialog (SJVABVPLSBWTHNZW.textInput) ---------- */
 static void* (*g_mgp2)(void*, uint32_t);
 static void* (*g_cfit)(void*);
 static void* make_del(void*, void*);
@@ -1259,7 +1275,7 @@ static void focus_first_field(void){
 
 static void ti_poll(void){
     if(!g_tiInst) return;
-    focus_first_field();
+    /* v215: do not re-open/re-focus the text box every 30 frames; official Open handles it. */
     void* arr = *(void**)((char*)g_tiInst + 0x60);
     if(!arr) return;
     int n = *(int*)((char*)arr + 0x18);
@@ -1304,6 +1320,7 @@ static void* make_enter_action(void){
     int oIi = (g_doffInvokeImpl >= 0) ? g_doffInvokeImpl : 0x18;
     int oMe = (g_doffMethod >= 0) ? g_doffMethod : 0x28;
     void* del; char b[170];
+    if(!g_mActionInvoke && g_actionCls && g_gm) g_mActionInvoke = g_gm(g_actionCls, "Invoke", 0);
     if (!g_mNewObj || !g_actionCls) { log_app("v83: no System.Action class\n"); return NULL; }
     del = g_mNewObj(g_actionCls);
     if (!del) { log_app("v83: object_new(Action) FAILED\n"); return NULL; }
@@ -1321,6 +1338,7 @@ static volatile int g_dialogOpen=0, g_clickCool=0;   /* v66: 弹窗打开时禁�
  * 但 Confirm() 自己「关弹窗 / 恢复时间流动」的收尾代码被它抛在身后，结果世界是冻结的
  * （HUD 数字两秒不动、左上角菜单点不动）。所以回调里只记下地址并返回，等游戏把手尾做完再进世界。 */
 static volatile int g_pendingEnter=0;
+static char g_v226Ep[96]; static int g_v226Wait=-1; static unsigned long long g_v226ConnectAt=0; static unsigned long long g_tiEnterAtMs=0;
 static char g_pendingEp[96]="";
 static void* g_mTimeScaleSet=NULL, *g_mTimeScaleGet=NULL;
 static void force_timescale1(const char* why){
@@ -1452,7 +1470,7 @@ static void m0_spike(void){
     char b[200]; void* e=NULL; void* arr; void* p[1];
     if(!g_rockCls || !g_rockType || !g_mFindAll){ log_app("m0: rocket symbols missing\n"); return; }
     p[0]=g_rockType;
-    arr = g_findMethod ? g_ri(g_findMethod, NULL, p, &e) : NULL;   /* 仅场景激活对象 */
+    arr = g_findMethod ? find_active_objects(p[0]) : NULL;   /* 仅场景激活对象 */
     if(!arr || e){ e=NULL; arr=g_ri(g_mFindAll, NULL, p, &e); }
     int n=(arr && !e) ? (int)g_alg(arr) : -1;
     snprintf(b,sizeof(b),"m0: rockets=%d exc=%p\n", n, e); log_app(b);
@@ -1490,7 +1508,7 @@ static void native_text_input(void){
         if(r && !e) ((void**)((char*)arr+0x20))[i]=r;
         snprintf(b,sizeof(b),"v44: elem[%d]=%p exc=%p\n", i, r, e); log_app(b); e=NULL;
         if(r && i==2 && g_mSetContentType){    /* Password: contentType=7 -> 圆点遮蔽 */
-            void* box = *(void**)((char*)r + 0x30);        /* TUXXAURTZSIFPXTZ */
+            void* box = *(void**)((char*)r + 0x30);        /* BYVTGRIHEQPHWEMN */
             void* tmp = box ? *(void**)((char*)box + 0x28) : NULL;  /* TMP_InputField */
             if(tmp){ int32_t v=7; void* p1[1]={&v}; void* e2=NULL;
                 g_ri(g_mSetContentType, tmp, p1, &e2);
@@ -1512,7 +1530,7 @@ static void native_text_input(void){
       void* r=g_ri(g_mTiOpen, inst, p5, &e);
       snprintf(b,sizeof(b),"v44: TI Open ret=%p exc=%p\n", r, e); log_app(b); }
     g_tiInst = inst;
-    if(g_mActivateInput){     /* 主动给第一行焦点，否则键盘弹了字符进不去 */
+    if(0 && g_mActivateInput){     /* v215: official TextInput.Open already opens/focuses; manual double-activate broke input stack */
         void* arr0 = *(void**)((char*)inst + 0x60);
         if(arr0){ int n0=*(int*)((char*)arr0+0x18); if(n0>0){
             void* el0=((void**)((char*)arr0+0x20))[0];
@@ -1538,7 +1556,7 @@ static void native_text_input(void){
      * 否则自动/手动点击都只能靠猜坐标。 */
     if(g_typeBtn && g_findMethod && g_mW2S && g_mCamMain && g_v3Cls && g_mNewObj && g_mGetGO && g_mGoTransform && g_mGetPos2){
         void* params[1]; params[0]=g_typeBtn; void* eB=NULL;
-        void* barr = g_ri(g_findMethod, NULL, params, &eB);
+        void* barr = find_active_objects(params[0]);
         if(barr && !eB){
             void* cam = g_ri(g_mCamMain, NULL, NULL, &eB);
             int nb = (int)g_alg(barr);
@@ -1668,7 +1686,7 @@ static void mainmenu_button(void)
     snprintf(b,sizeof(b),"v32: ===== mainmenu route (mode=%d) =====\n",mode); log_app(b);
     if (!g_typeBtn || !g_mFindAll) { log_app("v32: button plumbing missing\n"); return; }
     params[0] = g_typeBtn;
-    arr = g_findMethod ? g_ri(g_findMethod, NULL, params, &exc) : NULL;
+    arr = g_findMethod ? find_active_objects(params[0]) : NULL;
     n = (arr && !exc) ? (int)g_alg(arr) : -1;
     snprintf(b,sizeof(b),"v34: buttons(active)=%d exc=%p\n",n,exc); log_app(b);
     if (n <= 0) {
@@ -2224,7 +2242,7 @@ static void v39_tramp_builder(void* a, void* b, void* c, void* d)
         if (!o) continue;
         k = g_mObjGetClass ? g_mObjGetClass(o) : NULL;
         kn = (k && g_mClassGetName) ? g_mClassGetName(k) : NULL;
-        if (kn && strstr(kn, "NOJZIZCFSEXSUEEX")) { v39_build(o); return; }
+        if (kn && strstr(kn, "AGYEIUAMPZTHSWGI")) { v39_build(o); return; }
     }
     v39_build(a ? a : b);
 }
@@ -2310,7 +2328,7 @@ static void native_window_test(void)
  * 所以点按钮时我们做两件事：
  *   1) 连服务器（地址只取玩家在弹窗里填的值；没填就提示回去填，绝不自动连）
  *   2) 直接请游戏自己的场景加载器加载世界场景：
- *      SFS.USPVHOMQUKUGZPLU.LoadWorldScene(bool)  RVA 0x16EE994  
+ *      SFS.VEIOSMTICHNXAQTA.LoadWorldScene(bool)  RVA 0x16EE994  
  *      同一个类里还有 LoadHomeScene / LoadHubScene / LoadBuildScene，说明它就是场景切换总入口，
  *      世界卡片上的「开始游戏」背后调的就是它。调用走 il2cpp_runtime_invoke(实例, 参数)，
  *      不碰 methodPointer，也不手搓委托。
@@ -2420,7 +2438,7 @@ static void u_pick_card(void){
     void* exc = NULL; void* params[1]; void* arr; int n, i, pickIdx = -1; void* pick = NULL;
     if (!g_typeBtn || !g_findMethod) { log_app("v86: card: button plumbing missing\n"); return; }
     params[0] = g_typeBtn;
-    arr = g_ri(g_findMethod, NULL, params, &exc);
+    arr = find_active_objects(params[0]);
     n = (arr && !exc) ? (int)g_alg(arr) : -1;
     snprintf(b,sizeof(b),"v86: world buttons=%d exc=%p\n", n, exc); log_app(b);
     if (n <= 0) return;
@@ -2467,7 +2485,7 @@ static void wc_pick_card(void){
     void* exc = NULL; void* params[1]; void* arr; int n, i, pickIdx = -1; void* pick = NULL;
     if (!g_typeBtn || !g_findMethod) { log_app("v69: button plumbing missing\n"); return; }
     params[0] = g_typeBtn;
-    arr = g_ri(g_findMethod, NULL, params, &exc);
+    arr = find_active_objects(params[0]);
     n = (arr && !exc) ? (int)g_alg(arr) : -1;
     snprintf(b,sizeof(b),"v69: world-list buttons(active)=%d exc=%p\n", n, exc); log_app(b);
     if (n <= 0) return;
@@ -2503,7 +2521,7 @@ static void enter_world_fallback(void){
         log_app("v64: LoadWorldScene plumbing missing\n"); return;
     }
     { void* params[1]; params[0] = g_typeSceneLoader; void* exc = NULL;
-      void* arr = g_ri(g_findMethod, NULL, params, &exc);
+      void* arr = find_active_objects(params[0]);
       int n = (arr && !exc) ? (int)g_alg(arr) : -1;
       snprintf(b,sizeof(b),"v64: sceneLoader instances=%d exc=%p\n", n, exc); log_app(b);
       if (!arr || exc || n <= 0) {
@@ -2543,9 +2561,8 @@ static void connect_and_enter_world(void){
         g_promptEp = 1;   /* v187: 让 UI 提示玩家回去填地址 */
         return;
     }
-    snprintf(b,sizeof(b),"v97: MP click -> connect '%s'\n", ep); log_app(b);
-    ux_connect_started();
-    mp_net_connect(ep);
+    snprintf(b,sizeof(b),"v226: MP click -> world first, connect later '%s'\n", ep); log_app(b);
+    strncpy(g_v226Ep, ep, 95); g_v226Ep[95]=0; g_v226Wait=-2;
     g_enterWait = 0;
     g_enterLogs = 0;
     /* ---- v97: 连上之后按官方链路进世界 ----------------------------------------
@@ -2565,10 +2582,11 @@ static void connect_and_enter_world(void){
      * EnterWorld(存档世界名) → 回调 → SceneLoader.LoadHubScene(false×4)。
      * 于是 世界列表→航天大楼→建造蓝图 都在，玩家点发射才真正进 World_Mobile 开始同步。 */
     if (!g_enterTried) {
-        log_app("v173: EnterWorld chain -> LoadHubScene (航天大楼)\n");
-        enter_world_official();
+        g_enterTried = 1;
+        log_app("v221: auto direct world init (LoadSolarSystem -> LoadWorldScene)\n");
+        v221_begin_world();
     } else {
-        log_app("v173: enter already tried once, skip\n");
+        log_app("v221: enter already tried once, skip\n");
     }
 }
 
@@ -2597,7 +2615,7 @@ __attribute__((noinline, used)) static void ti_callback(void* self, void* args, 
     /* v67: 不在回调里直接切场景 —— 先让 Confirm()/OnClose() 把弹窗收尾做完 */
     strncpy(g_pendingEp, g_tiVal[0], 95);
     if (!g_pendingEp[0]) log_app("v187: endpoint empty -> will prompt player\n");
-    g_pendingEnter = 45;
+    g_pendingEnter = 1; g_tiEnterAtMs=v238_now_ms()+750;
     { char pb[160]; snprintf(pb,sizeof(pb),"v67: enter world scheduled in 45 frames (ep='%s')\n", g_pendingEp); log_app(pb); }
 }
 
@@ -2702,7 +2720,7 @@ static void* noj_pick(void* a, void* b){
         void* k = *(void**)p;
         if ((uintptr_t)k < 0x1000 || ((uintptr_t)k >> 48)) continue;
         const char* kn = g_mClassGetName ? g_mClassGetName(k) : NULL;
-        if (kn && strstr(kn, "NOJZIZCFSEXSUEEX")) return p;
+        if (kn && strstr(kn, "AGYEIUAMPZTHSWGI")) return p;
         if (!kn && g_nojCls2 && k == g_nojCls2) return p;
     }
     return NULL;
@@ -2717,8 +2735,9 @@ static void noj_draw_all(void* panel){
     if(g_mDrawTitle2 && s1){ void* p[1]={s1}; void* r=g_ri(g_mDrawTitle2,panel,p,&e); snprintf(b,sizeof(b),"v43: DrawTitle ret=%p exc=%p\n",r,e); log_app(b); e=NULL; }
     { char srb[96]; snprintf(srb,sizeof(srb),"Server: %s   Client V1.4", g_tiVal[0][0] ? g_tiVal[0] : "-"); s1 = g_sNew ? g_sNew(srb) : NULL; }
     if(g_mDrawText3 && s1){ void* p[2]={&idx,s1}; void* r=g_ri(g_mDrawText3,panel,p,&e); snprintf(b,sizeof(b),"v43: DrawText ret=%p exc=%p\n",r,e); log_app(b); e=NULL; }
-    s1 = g_sNew ? g_sNew("Join Server") : NULL;
-    if(g_mDrawFullBtn && s1){ void* p[4]={&idx,s1,NULL,&one}; void* r=g_ri(g_mDrawFullBtn,panel,p,&e); snprintf(b,sizeof(b),"v43: DrawFullButton ret=%p exc=%p\n",r,e); log_app(b); e=NULL; }
+    s1 = g_sNew ? g_sNew("\xE5\xA4\x9A\xE4\xBA\xBA\xE8\x81\x94\xE6\x9C\xBA") : NULL;
+    { void* act=make_action();
+      if(g_mDrawFullBtn && s1 && act){ void* p[4]={&idx,s1,act,&one}; void* r=g_ri(g_mDrawFullBtn,panel,p,&e); snprintf(b,sizeof(b),"v210: DrawFullButton act=%p ret=%p exc=%p\n",act,r,e); log_app(b); e=NULL; } else log_app("v210: native button not drawn\n"); }
     g_noj_busy = 0;
 }
 
@@ -2751,8 +2770,8 @@ static void noj_open(int with_delegates){
     void* args[1]={g_nojType2};
     void* arr=g_ri(g_mFindAll,NULL,args,&e);
     int n=(arr&&!e)?(int)g_alg(arr):-1;
+    snprintf(b,sizeof(b),"v43: NOJ instances=%d exc=%p arr=%p\n",n,e,arr); log_app(b);
     if(n<=0) return;
-    snprintf(b,sizeof(b),"v43: NOJ instances=%d exc=%p\n",n,e); log_app(b);
     void* inst=NULL;
     for(int i=0;i<n && i<8;i++){
         void* o=((void**)((char*)arr+0x20))[i];
@@ -2779,6 +2798,301 @@ static void noj_open(int with_delegates){
     snprintf(b,sizeof(b),"v43: Open returned %p exc=%p\n", r, e); log_app(b);
 }
 
+static void* v212_cf(void* img,const char* ns,const char* cn){ void* h=dlopen("libil2cpp.so",RTLD_NOW); if(!h) return NULL; void* f=dlsym(h,"il2cpp_class_from_name"); if(!f) return NULL; return ((void*(*)(void*,const char*,const char*))f)(img,ns,cn); }
+static void* v212_typeof(void* cls){ void* h=dlopen("libil2cpp.so",RTLD_NOW); if(!h) return NULL; void*(*cgt)(void*)=dlsym(h,"il2cpp_class_get_type"); void*(*tgo)(void*)=dlsym(h,"il2cpp_type_get_object"); if(!cgt||!tgo||!cls) return NULL; return v212_typeof(cls); }
+/* v216: temporary workaround: SFS 1.7b1151 SMSPPEITCWZYBCEC.PlaySound_2D throws NRE inside click sound, aborting original button click events. Make it a no-op (ret) so button actions still execute. */
+static int g_v216Tried=0, g_v216Done=0;
+static void v216_patch_audio_noop(void){
+    if(g_v216Done) return; if(g_v216Tried) return; g_v216Tried=1;
+    if(!g_base){ log_app("v216: no libil2cpp base\n"); g_v216Tried=0; return; }
+    uintptr_t addr=g_base+0x19493E0; uintptr_t pg=addr & ~((uintptr_t)4095);
+    void* hh=dlopen("libc.so",RTLD_NOW); int(*mp)(void*,size_t,int)=hh?dlsym(hh,"mprotect"):NULL;
+    char b[220]; unsigned int orig=*(volatile unsigned int*)addr;
+    if(!mp){ log_app("v216: mprotect missing\n"); return; }
+    int rc=mp((void*)pg,4096,7);
+    if(rc!=0){ snprintf(b,sizeof(b),"v216: mprotect fail rc=%d addr=%p\n",rc,(void*)addr); log_app(b); return; }
+    *(volatile unsigned int*)addr=0xD65F03C0u; __builtin___clear_cache((char*)addr,(char*)addr+4);
+    g_v216Done=1;
+    snprintf(b,sizeof(b),"v216: PlaySound_2D noop patched addr=%p orig=0x%08x now=0x%08x\n",(void*)addr,orig,*(volatile unsigned int*)addr); log_app(b);
+}
+
+static volatile int g_v212Clicks=0;
+__attribute__((noinline, used)) static void v212_btn_click(void* a, void* b, void* c, void* d){
+    (void)a;(void)b;(void)c;(void)d;
+    int n=__sync_add_and_fetch(&g_v212Clicks,1);
+    char msg[140]; snprintf(msg,sizeof(msg),"v212: *** NATIVE BUTTON CLICK n=%d -> native_text_input ***\n",n); log_app(msg);
+    native_text_input();
+}
+static void* v212_add_comp(void* go, void* cls, const char* tag){
+    if(!go || !cls || !g_mAddComponent){ char msg[140]; snprintf(msg,sizeof(msg),"v212: add %s plumbing missing cls=%p\n",tag,cls); log_app(msg); return NULL; }
+    { char b0[120]; snprintf(b0,sizeof(b0),"v212: AddComponent(%s) BEFORE\n",tag); log_app(b0); }
+    void* ty = (cls==g_rectCls)?g_typeRect : (cls==g_leCls)?g_typeLE : (cls==g_v212TmpCls)?g_v212TmpType : (cls==g_v212ImgCls)?g_v212ImgType : (cls==g_v212BtnCls)?g_v212BtnType : (cls==g_btnCls)?g_typeBtn : NULL;
+    if(!ty){ char be[140]; snprintf(be,sizeof(be),"v212: AddComponent(%s) cached Type missing cls=%p\n",tag,cls); log_app(be); return NULL; }
+    void* tp[1]; tp[0]=ty; void* e=NULL; void* c=g_ri(g_mAddComponent,go,tp,&e);
+    char msg[200]; snprintf(msg,sizeof(msg),"v212: AddComponent(%s) ret=%p exc=%p tp=%p\n",tag,c,e,tp[0]); log_app(msg);
+    if(e) log_exc(e,"v212-add:");
+    return (!e)?c:NULL;
+}
+static void v212_new_native_button(void){
+    char msg[320]; void* e=NULL;
+    if(g_v212Tried) return; g_v212Tried=1;
+    log_app("v212: ===== create NEW native button =====\n");
+    if(!g_v212UiImg || !g_v212TmpCls || !g_goCls2 || !g_mNewObj || !g_gm || !g_ri){ log_app("v212: basic class plumbing missing\n"); return; }
+    void* goCls=g_goCls2;
+    void* ctor1=g_gm(goCls,".ctor",1);
+    void* go=g_mNewObj(goCls); e=NULL;
+    if(go && ctor1 && g_sNew){ void* a[1]; a[0]=g_sNew("Multiplayer Button"); g_ri(ctor1,go,a,&e); }
+    snprintf(msg,sizeof(msg),"v212: GameObject ctor=%p go=%p exc=%p\n",ctor1,go,e); log_app(msg); if(e) log_exc(e,"v212-goctor:");
+    if(!go || e){ log_app("v212: create GameObject failed\n"); return; }
+    /* locate original Play Button parent, never modify original */
+    void* arr=find_active_objects(g_typeBtn); int n=(arr&&g_alg)?(int)g_alg(arr):-1; snprintf(msg,sizeof(msg),"v212: SFS buttons active=%d arr=%p\n",n,arr); log_app(msg);
+    void* src=NULL, *parent=NULL;
+    for(int i=0;arr && i<n;i++){ void* btn=((void**)((char*)arr+0x20))[i]; if(!btn) continue; void* bgo=g_ri(g_mGetGO,btn,NULL,&e); char nm[64]=""; if(bgo) obj_name(bgo,nm,sizeof(nm)); if(strcmp(nm,"Play Button")==0){ src=btn; void* btr=g_ri(g_mGetTransform,btn,NULL,&e); if(btr) parent=g_ri(g_mGetParent,btr,NULL,&e); break; } }
+    snprintf(msg,sizeof(msg),"v212: src=%p parent=%p\n",src,parent); log_app(msg);
+    if(!src || !parent){ log_app("v212: Play Button parent not found\n"); return; }
+    void* imgCls=v212_cf(g_v212UiImg,"UnityEngine.UI","Image"); void* btnCls=v212_cf(g_v212UiImg,"UnityEngine.UI","Button");
+    snprintf(msg,sizeof(msg),"v212: classes rect=%p img=%p btn=%p tmp=%p LE=%p\n",g_rectCls,imgCls,btnCls,g_v212TmpCls,g_leCls); log_app(msg);
+    void* rect=v212_add_comp(go,g_rectCls,"RectTransform");
+    void* img=v212_add_comp(go,imgCls,"Image");
+    void* btn=v212_add_comp(go,btnCls,"Button");
+    void* txt=v212_add_comp(go,g_v212TmpCls,"TextMeshProUGUI");
+    void* le=v212_add_comp(go,g_leCls,"LayoutElement");
+    void* tr=g_mGoTransform ? g_ri(g_mGoTransform,go,NULL,&e) : NULL;
+    snprintf(msg,sizeof(msg),"v212: rect=%p img=%p btn=%p txt=%p le=%p tr=%p exc=%p\n",rect,img,btn,txt,le,tr,e); log_app(msg);
+    if(!rect || !img || !btn || !txt || !tr){ log_app("v212: component creation incomplete\n"); return; }
+    /* style: dark image background, white text */
+    { void* gc=v212_cf(g_v212UiImg,"UnityEngine.UI","Graphic"); void* mc=gc?g_gm(gc,"set_color",1):NULL; if(mc && img){ float col[4]={0.12f,0.19f,0.29f,1.0f}; void* a[1]={col}; e=NULL; g_ri(mc,img,a,&e); snprintf(msg,sizeof(msg),"v212: Image.set_color exc=%p\n",e); log_app(msg); } else log_app("v212: Graphic.set_color missing\n"); }
+    { void* sc=v212_cf(g_v212UiImg,"UnityEngine.UI","Selectable"); void* mt=sc?g_gm(sc,"set_targetGraphic",1):NULL; if(mt && btn){ void* a[1]={img}; e=NULL; g_ri(mt,btn,a,&e); snprintf(msg,sizeof(msg),"v212: Button.set_targetGraphic exc=%p\n",e); log_app(msg); } else log_app("v212: set_targetGraphic missing\n"); }
+    if(g_sNew && g_mSetText){ void* sgo=g_ri(g_mGetGO,src,NULL,&e); void* st=find_text_component(sgo); void* gf=g_gm(g_tmpCls,"get_font",0), *sf=g_gm(g_tmpCls,"set_font",1);
+        snprintf(msg,sizeof(msg),"v212: sourceText=%p get_font=%p set_font=%p\n",st,gf,sf); log_app(msg);
+        if(st && gf && sf){ e=NULL; void* font=g_ri(gf,st,NULL,&e); snprintf(msg,sizeof(msg),"v212: font=%p exc=%p\n",font,e); log_app(msg); if(font&&!e){ void* a[1]={font}; e=NULL; g_ri(sf,txt,a,&e); log_app("v212: set_font done\n"); } }
+        { void* a[1]; a[0]=g_sNew("Multiplayer"); e=NULL; g_ri(g_mSetText,txt,a,&e); snprintf(msg,sizeof(msg),"v212: set_text exc=%p\n",e); log_app(msg); }
+        { void* msz=g_gm(g_tmpCls,"set_fontSize",1); if(msz){ float fs=26.0f; void* a[1]={&fs}; e=NULL; g_ri(msz,txt,a,&e); } }
+        { void* mal=g_gm(g_tmpCls,"set_alignment",1); if(mal){ int32_t al=514; void* a[1]={&al}; e=NULL; g_ri(mal,txt,a,&e); } }
+        { void* mc=g_gm(g_tmpCls,"set_color",1); if(mc){ float col[4]={1,1,1,1}; void* a[1]={col}; e=NULL; g_ri(mc,txt,a,&e); } }
+    }
+    if(g_mSetParent2){ unsigned char z=0; void* a[2]={parent,&z}; e=NULL; g_ri(g_mSetParent2,tr,a,&e); snprintf(msg,sizeof(msg),"v212: SetParent exc=%p\n",e); log_app(msg); if(e) log_exc(e,"v212-parent:"); }
+    if(g_mSetSizeDelta){ float sz[2]={280.0f,75.0f}; void* a[1]={sz}; e=NULL; g_ri(g_mSetSizeDelta,rect,a,&e); log_app("v212: set_sizeDelta done\n"); }
+    if(le && g_mLeSetPrefW && g_mLeSetPrefH){ float w=280.0f,h=75.0f; void* aw[1]={&w}; void* ah[1]={&h}; e=NULL; g_ri(g_mLeSetPrefW,le,aw,&e); e=NULL; g_ri(g_mLeSetPrefH,le,ah,&e); log_app("v212: LayoutElement prefs set\n"); }
+    /* bind Button.onClick.AddListener(UnityAction) */
+    if(btn && g_gm && g_mObjGetClass && g_mgp){ void* mOn=g_gm(btnCls,"get_onClick",0); e=NULL; void* evt=mOn?g_ri(mOn,btn,NULL,&e):NULL; snprintf(msg,sizeof(msg),"v212: onClick=%p evt=%p exc=%p\n",mOn,evt,e); log_app(msg);
+        if(evt){ void* ec=g_mObjGetClass(evt); void* mAdd=ec?g_gm(ec,"AddListener",1):NULL; snprintf(msg,sizeof(msg),"v212: evtCls=%p AddListener=%p\n",ec,mAdd); log_app(msg);
+            if(mAdd){ void* pt=g_mgp(mAdd,0); void* actCls=pt?g_tgoc(pt):NULL; snprintf(msg,sizeof(msg),"v212: paramType=%p actCls=%p\n",pt,actCls); log_app(msg);
+                if(actCls){ void* del=g_mNewObj(actCls); if(del){ int mp=(g_doffMethodPtr>=0)?g_doffMethodPtr:0x10, ii=(g_doffInvokeImpl>=0)?g_doffInvokeImpl:0x18, mth=(g_doffMethod>=0)?g_doffMethod:0x28; *(void**)((char*)del+mp)=(void*)v212_btn_click; *(void**)((char*)del+ii)=(void*)v212_btn_click; *(void**)((char*)del+mth)=NULL; if(g_ghn) g_ghn(del,0); void* a[1]={del}; e=NULL; g_ri(mAdd,evt,a,&e); snprintf(msg,sizeof(msg),"v212: AddListener del=%p exc=%p\n",del,e); log_app(msg); if(e) log_exc(e,"v212-listener:"); } }
+            }
+        }
+    }
+    if(g_mForceRebuild){ void* a[1]={parent}; e=NULL; g_ri(g_mForceRebuild,NULL,a,&e); log_app("v212: ForceRebuildLayoutImmediate done\n"); }
+    g_cloneGo=go; g_cloneRect=rect; log_app("v212: *** NEW BUTTON CREATED (no Instantiate, no Java) ***\n");
+}
+
+/* ===== v213: native command REPL (dev only) ===== */
+static void* g_v213Go=NULL,*g_v213Rect=NULL,*g_v213Img=NULL,*g_v213Btn=NULL,*g_v213Txt=NULL,*g_v213Le=NULL,*g_v213Parent=NULL,*g_v213Src=NULL;
+static void v213_say(const char* msg){ char b[700]; snprintf(b,sizeof(b),"repl> %s\n",msg?msg:"(null)"); log_app(b); }
+static void v213_status(void){ char b[280]; int n=-1; if(g_typeBtn){void* arr=find_active_objects(g_typeBtn); if(arr) n=(int)g_alg(arr);} snprintf(b,sizeof(b),"scene=%s main=%p buttons=%d go=%p rect=%p img=%p btn=%p txt=%p le=%p parent=%p",g_sceneName,g_mmInst,n,g_v213Go,g_v213Rect,g_v213Img,g_v213Btn,g_v213Txt,g_v213Le,g_v213Parent); v213_say(b); }
+static void v213_cmd_newrect(const char* name){
+    void* e=NULL; if(!g_goCls2||!g_mNewObj||!g_gm||!g_sNew){ v213_say("newgorect: plumbing missing"); return; }
+    void* ctor2=g_gm(g_goCls2,".ctor",2);
+    void* typeObj=g_typeRect; void* typeCls=typeObj?g_mObjGetClass(typeObj):NULL;
+    char b[240]; snprintf(b,sizeof(b),"newgorect ctor2=%p typeObj=%p typeCls=%p arrayNew=%p",ctor2,typeObj,typeCls,(void*)g_arrayNew); v213_say(b);
+    if(!ctor2||!typeCls||!g_arrayNew){ v213_say("newgorect: ctor/type/arrayNew missing"); return; }
+    void* arr=g_arrayNew(typeCls,1); if(!arr){ v213_say("newgorect: Type[] alloc failed"); return; }
+    ((void**)((char*)arr+0x20))[0]=typeObj;
+    void* go=g_mNewObj(g_goCls2); void* a[2]; a[0]=g_sNew(name); a[1]=arr;
+    v213_say("calling GameObject(string,Type[]) ctor..."); g_ri(ctor2,go,a,&e);
+    snprintf(b,sizeof(b),"GameObject(string,Type[]) go=%p exc=%p",go,e); v213_say(b); if(e){log_exc(e,"repl-goc:");return;}
+    g_v213Go=go; g_v213Rect=g_mGoTransform?g_ri(g_mGoTransform,go,NULL,&e):NULL;
+    snprintf(b,sizeof(b),"newgorect done go=%p rectTransform=%p exc=%p",go,g_v213Rect,e); v213_say(b); if(e) log_exc(e,"repl-go:");
+}
+static void v213_cmd_newgo(const char* name){
+    void* e=NULL; if(!g_goCls2||!g_mNewObj||!g_gm||!g_sNew){ v213_say("newgo: plumbing missing"); return; }
+    void* ctor1=g_gm(g_goCls2,".ctor",1); void* go=g_mNewObj(g_goCls2); void* a[1]={g_sNew(name)};
+    if(!ctor1||!go){ v213_say("newgo: ctor/object missing"); return; }
+    v213_say("calling GameObject(string) ctor..."); g_ri(ctor1,go,a,&e); char b[200]; snprintf(b,sizeof(b),"newgo go=%p exc=%p",go,e); v213_say(b); if(e){log_exc(e,"repl-go1:");return;} g_v213Go=go;
+}
+static void v213_cmd_parent(void){
+    void* e=NULL; if(!g_v213Go){ v213_say("parent: no go"); return; } if(!g_typeBtn||!g_mFindAll){v213_say("parent: no button plumbing");return;}
+    void* arr=find_active_objects(g_typeBtn); int n=(arr&&g_alg)?(int)g_alg(arr):-1; void* parent=NULL;
+    for(int i=0;arr && i<n;i++){ void* btn=((void**)((char*)arr+0x20))[i]; if(!btn) continue; void* bgo=g_ri(g_mGetGO,btn,NULL,&e); char nm[64]=""; if(bgo) obj_name(bgo,nm,sizeof(nm)); if(strcmp(nm,"Play Button")==0){ g_v213Src=btn; void* btr=g_ri(g_mGetTransform,btn,NULL,&e); if(btr) parent=g_ri(g_mGetParent,btr,NULL,&e); break; } }
+    g_v213Parent=parent; char b[200]; snprintf(b,sizeof(b),"parent src=%p parent=%p",g_v213Src,parent); v213_say(b); if(!parent||!g_v213Go) return;
+    void* tr=g_mGoTransform?g_ri(g_mGoTransform,g_v213Go,NULL,&e):NULL; if(!tr){v213_say("parent: no new transform");return;} unsigned char z=0; void* a[2]={parent,&z}; g_ri(g_mSetParent2,tr,a,&e); snprintf(b,sizeof(b),"SetParent tr=%p exc=%p",tr,e); v213_say(b); if(e) log_exc(e,"repl-parent:");
+}
+static void v213_cmd_add(const char* kind){
+    if(!g_v213Go){v213_say("add: no go");return;} void* cls=NULL;
+    if(strcmp(kind,"image")==0){cls=v212_cf(g_v212UiImg,"UnityEngine.UI","Image"); g_v213Img=v212_add_comp(g_v213Go,cls,"Image");}
+    else if(strcmp(kind,"button")==0){cls=v212_cf(g_v212UiImg,"UnityEngine.UI","Button"); g_v213Btn=v212_add_comp(g_v213Go,cls,"Button");}
+    else if(strcmp(kind,"tmp")==0){g_v213Txt=v212_add_comp(g_v213Go,g_v212TmpCls,"TextMeshProUGUI");}
+    else if(strcmp(kind,"le")==0){g_v213Le=v212_add_comp(g_v213Go,g_leCls,"LayoutElement");}
+    else if(strcmp(kind,"rect")==0){g_v213Rect=v212_add_comp(g_v213Go,g_rectCls,"RectTransform");}
+    else {v213_say("add: unknown kind");return;}
+    char b[220]; snprintf(b,sizeof(b),"add %s cls=%p -> img=%p btn=%p txt=%p le=%p rect=%p",kind,cls,g_v213Img,g_v213Btn,g_v213Txt,g_v213Le,g_v213Rect); v213_say(b);
+}
+static void v213_cmd_imagecolor(float r,float g,float b,float a){ size_t e; char m[180]; void* gc=v212_cf(g_v212UiImg,"UnityEngine.UI","Graphic"); void* mc=gc?g_gm(gc,"set_color",1):NULL; if(!mc||!g_v213Img){v213_say("imagecolor: missing");return;} float c[4]={r,g,b,a}; void* ar[1]={c}; void* ex=0; g_ri(mc,g_v213Img,ar,&ex); snprintf(m,sizeof(m),"imagecolor exc=%p",ex); v213_say(m); if(ex) log_exc(ex,"repl-color:"); }
+static void v213_cmd_size(float w,float h){ void* e=0; if(!g_v213Go||!g_mGoTransform||!g_mSetSizeDelta){v213_say("size: missing");return;} void* tr=g_ri(g_mGoTransform,g_v213Go,NULL,&e); if(!tr){v213_say("size: no transform");return;} float c[2]={w,h}; void* a[1]={c}; g_ri(g_mSetSizeDelta,tr,a,&e); char m[160]; snprintf(m,sizeof(m),"size %.1f x %.1f exc=%p",w,h,e); v213_say(m); if(e) log_exc(e,"repl-size:"); }
+static void v213_cmd_leprefs(float w,float h){ void* e=0; if(!g_v213Le||!g_mLeSetPrefW||!g_mLeSetPrefH){v213_say("leprefs: missing");return;} void* a[1]={&w}; g_ri(g_mLeSetPrefW,g_v213Le,a,&e); e=0; a[0]=&h; g_ri(g_mLeSetPrefH,g_v213Le,a,&e); char m[160]; snprintf(m,sizeof(m),"leprefs %.1f x %.1f exc=%p",w,h,e); v213_say(m); if(e) log_exc(e,"repl-le:"); }
+static void v213_cmd_tmpstyle(void){ void* e=0; char m[260]; if(!g_v213Txt){v213_say("tmpstyle: no txt");return;} if(!g_v213Src||!g_mGetGO){v213_say("tmpstyle: no source");return;} void* sgo=g_ri(g_mGetGO,g_v213Src,NULL,&e); void* st=find_text_component(sgo); void* gf=g_gm(g_tmpCls,"get_font",0), *sf=g_gm(g_tmpCls,"set_font",1); snprintf(m,sizeof(m),"tmpstyle st=%p gf=%p sf=%p",st,gf,sf); v213_say(m);
+    if(st&&gf&&sf){void* font=g_ri(gf,st,NULL,&e); snprintf(m,sizeof(m),"font=%p exc=%p",font,e); v213_say(m); if(font&&!e){void* a[1]={font}; g_ri(sf,g_v213Txt,a,&e); snprintf(m,sizeof(m),"set_font exc=%p",e); v213_say(m);}}
+    if(g_mSetText&&g_sNew){void* a[1]={g_sNew("Multiplayer")}; g_ri(g_mSetText,g_v213Txt,a,&e); snprintf(m,sizeof(m),"set_text exc=%p",e); v213_say(m);}
+    void* msz=g_gm(g_tmpCls,"set_fontSize",1); if(msz){float fs=26.0f;void* a[1]={&fs}; g_ri(msz,g_v213Txt,a,&e); snprintf(m,sizeof(m),"set_fontSize exc=%p",e); v213_say(m);}
+    void* mal=g_gm(g_tmpCls,"set_alignment",1); if(mal){int32_t al=514;void* a[1]={&al}; g_ri(mal,g_v213Txt,a,&e); snprintf(m,sizeof(m),"set_alignment exc=%p",e); v213_say(m);}
+    void* mc=g_gm(g_tmpCls,"set_color",1); if(mc){float col[4]={1,1,1,1};void* a[1]={col}; g_ri(mc,g_v213Txt,a,&e); snprintf(m,sizeof(m),"text color exc=%p",e); v213_say(m);}
+}
+static void v213_cmd_bind(void){ void* e=0; char m[260]; if(!g_v213Btn||!g_gm||!g_mObjGetClass||!g_mgp){v213_say("bind: missing");return;} void* btnCls=v212_cf(g_v212UiImg,"UnityEngine.UI","Button"); void* mOn=g_gm(btnCls,"get_onClick",0); void* evt=mOn?g_ri(mOn,g_v213Btn,NULL,&e):NULL; snprintf(m,sizeof(m),"bind get_onClick=%p evt=%p exc=%p",mOn,evt,e); v213_say(m); if(!evt)return;
+    void* ec=g_mObjGetClass(evt); void* mAdd=ec?g_gm(ec,"AddListener",1):NULL; snprintf(m,sizeof(m),"bind evtCls=%p AddListener=%p",ec,mAdd); v213_say(m); if(!mAdd)return;
+    void* pt=g_mgp(mAdd,0); void* actCls=pt?g_tgoc(pt):NULL; snprintf(m,sizeof(m),"bind paramType=%p actCls=%p",pt,actCls); v213_say(m); if(!actCls)return;
+    void* del=g_mNewObj(actCls); if(!del){v213_say("bind: delegate alloc failed");return;} int mp=(g_doffMethodPtr>=0)?g_doffMethodPtr:0x10, ii=(g_doffInvokeImpl>=0)?g_doffInvokeImpl:0x18, mth=(g_doffMethod>=0)?g_doffMethod:0x28; *(void**)((char*)del+mp)=(void*)v212_btn_click; *(void**)((char*)del+ii)=(void*)v212_btn_click; void* inv=g_gm(actCls,"Invoke",0); *(void**)((char*)del+mth)=inv; snprintf(m,sizeof(m),"bind delegate mp=%d ii=%d mth=%d inv=%p",mp,ii,mth,inv); v213_say(m); if(g_ghn) g_ghn(del,0);
+    void* a[1]={del}; g_ri(mAdd,evt,a,&e); snprintf(m,sizeof(m),"bind AddListener del=%p exc=%p",del,e); v213_say(m); if(e) log_exc(e,"repl-bind:");
+}
+static void v213_cmd_invoke(void){ void* e=NULL; char m[240]; if(!g_v213Btn||!g_gm){v213_say("invoke: missing");return;} void* btnCls=v212_cf(g_v212UiImg,"UnityEngine.UI","Button"); void* mOn=g_gm(btnCls,"get_onClick",0); void* evt=mOn?g_ri(mOn,g_v213Btn,NULL,&e):NULL; if(!evt){v213_say("invoke: no event");return;} void* ec=g_mObjGetClass(evt); void* mInv=ec?g_gm(ec,"Invoke",0):NULL; snprintf(m,sizeof(m),"invoke evt=%p evtCls=%p Invoke=%p",evt,ec,mInv); v213_say(m); if(!mInv)return; g_ri(mInv,evt,NULL,&e); snprintf(m,sizeof(m),"invoke call exc=%p",e); v213_say(m); if(e) log_exc(e,"repl-invoke:"); }
+static void v213_cmd_target(void){ if(!g_v213Btn||!g_v213Img){v213_say("target: missing");return;} void* sc=v212_cf(g_v212UiImg,"UnityEngine.UI","Selectable"); void* mt=sc?g_gm(sc,"set_targetGraphic",1):NULL; if(!mt){v213_say("target: setter missing");return;} void* e=NULL; void* a[1]={g_v213Img}; g_ri(mt,g_v213Btn,a,&e); char m[180]; snprintf(m,sizeof(m),"set_targetGraphic=%p",mt); v213_say(m); snprintf(m,sizeof(m),"target exc=%p",e); v213_say(m); if(e) log_exc(e,"repl-target:"); }
+static void v213_cmd_raycast(void){ if(!g_v213Img){v213_say("raycast: no img");return;} void* gc=v212_cf(g_v212UiImg,"UnityEngine.UI","Graphic"); void* mr=gc?g_gm(gc,"set_raycastTarget",1):NULL; if(!mr){v213_say("raycast: setter missing");return;} unsigned char one=1; void* e=NULL; void* a[1]={&one}; g_ri(mr,g_v213Img,a,&e); char m[180]; snprintf(m,sizeof(m),"set_raycastTarget=%p",mr); v213_say(m); snprintf(m,sizeof(m),"raycast exc=%p",e); v213_say(m); if(e) log_exc(e,"repl-ray:"); }
+static void v213_cmd_aslast(void){ if(!g_v213Go||!g_mGoTransform){v213_say("aslast: missing");return;} void* e=NULL; void* tr=g_ri(g_mGoTransform,g_v213Go,NULL,&e); void* mf=g_mSetAsLast; if(!tr||!mf){v213_say("aslast: no transform/method");return;} g_ri(mf,tr,NULL,&e); char m[160]; snprintf(m,sizeof(m),"setAsLastSibling tr=%p exc=%p",tr,e); v213_say(m); }
+static void* g_v213SfsBtn=NULL;
+static void* v213_findm(void* cls,const char* name,int n){ void* h=dlopen("libil2cpp.so",RTLD_NOW); if(!h||!cls) return NULL; void*(*par)(void*)=dlsym(h,"il2cpp_class_get_parent"); for(int i=0;i<16 && cls;i++){ void* m=g_gm?g_gm(cls,name,n):NULL; if(m) return m; cls=par?par(cls):NULL; } return NULL; }
+static void v213_cmd_addsfsbtn(void){ if(!g_v213Go||!g_btnCls){v213_say("addsfsbtn: missing");return;} g_v213SfsBtn=v212_add_comp(g_v213Go,g_btnCls,"SFS.UI.Button"); char b[240]; int off=(g_offClick>=0)?g_offClick:0x48; void* evt=g_v213SfsBtn?*(void**)((char*)g_v213SfsBtn+off):NULL; snprintf(b,sizeof(b),"addsfsbtn wrap=%p clickEvent@0x%x=%p",g_v213SfsBtn,off,evt); v213_say(b); }
+static void v213_cmd_sfsbind(void){ void* e=0; char b[280]; if(!g_v213SfsBtn||!g_clickEvtCls){v213_say("sfsbind: no wrap/class");return;} int off=(g_offClick>=0)?g_offClick:0x48; void* evt=*(void**)((char*)g_v213SfsBtn+off); if(!evt&&g_mNewObj&&g_mClickCtor){evt=g_mNewObj(g_clickEvtCls); if(evt){g_ri(g_mClickCtor,evt,NULL,&e); *(void**)((char*)g_v213SfsBtn+off)=evt; snprintf(b,sizeof(b),"sfsbind created event=%p exc=%p",evt,e); v213_say(b); e=0;}} if(!evt){v213_say("sfsbind: no clickEvent");return;} void* ec=g_mObjGetClass(evt); void* mAdd=v213_findm(ec,"AddListener",1); snprintf(b,sizeof(b),"sfsbind evt=%p cls=%p AddListener=%p",evt,ec,mAdd); v213_say(b); if(!mAdd)return; void* pt=g_mgp(mAdd,0); void* actCls=pt?g_tgoc(pt):NULL; snprintf(b,sizeof(b),"sfsbind paramType=%p actCls=%p",pt,actCls); v213_say(b); if(!actCls)return; void* del=g_mNewObj(actCls); if(!del){v213_say("sfsbind delegate alloc failed");return;} int mp=(g_doffMethodPtr>=0)?g_doffMethodPtr:0x10, ii=(g_doffInvokeImpl>=0)?g_doffInvokeImpl:0x18, mth=(g_doffMethod>=0)?g_doffMethod:0x28; *(void**)((char*)del+mp)=(void*)v212_btn_click; *(void**)((char*)del+ii)=(void*)v212_btn_click; void* inv=v213_findm(actCls,"Invoke",1); *(void**)((char*)del+mth)=inv; snprintf(b,sizeof(b),"sfsbind delegate=%p mp=%d ii=%d mth=%d inv=%p",del,mp,ii,mth,inv); v213_say(b); if(g_ghn) g_ghn(del,0); void* a[1]={del}; g_ri(mAdd,evt,a,&e); snprintf(b,sizeof(b),"sfsbind AddListener exc=%p",e); v213_say(b); if(e) log_exc(e,"repl-sfsbind:"); }
+
+static void* g_v213LabelGo=NULL, *g_v213LabelText=NULL;
+static void* v217_new_rect_go(const char* name){
+    void* e=NULL; if(!g_goCls2||!g_mNewObj||!g_gm||!g_sNew||!g_arrayNew) return NULL;
+    void* ctor2=g_gm(g_goCls2,".ctor",2); void* typeObj=g_typeRect; void* typeCls=typeObj?g_mObjGetClass(typeObj):NULL;
+    if(!ctor2||!typeCls) return NULL; void* arr=g_arrayNew(typeCls,1); if(!arr) return NULL; ((void**)((char*)arr+0x20))[0]=typeObj;
+    void* go=g_mNewObj(g_goCls2); void* a[2]; a[0]=g_sNew(name); a[1]=arr; g_ri(ctor2,go,a,&e);
+    if(e){log_exc(e,"v217-go:");return NULL;} return go;
+}
+static void v217_cmd_addlabel(void){
+    void* e=NULL; char b[340]; float v[2];
+    if(!g_v213Go||!g_v213Rect){v213_say("addlabel: no button go/rect");return;}
+    if(!g_v217TextCls||!g_v217TextType||!g_mAddComponent){v213_say("addlabel: Text class/type/add missing");return;}
+    void* go=v217_new_rect_go("MultiplayerLabel"); if(!go){v213_say("addlabel: child GameObject failed");return;}
+    void* tr=g_mGoTransform?g_ri(g_mGoTransform,go,NULL,&e):NULL; if(!tr){v213_say("addlabel: child no transform");return;}
+    if(g_mSetParent2){unsigned char z=0; void* a[2]={g_v213Rect,&z}; g_ri(g_mSetParent2,tr,a,&e); snprintf(b,sizeof(b),"addlabel SetParent exc=%p",e); v213_say(b); if(e)return;}
+    v[0]=0;v[1]=0; if(g_mAnchorMinSet){void* a[1]={v}; g_ri(g_mAnchorMinSet,tr,a,&e);}
+    v[0]=1;v[1]=1; if(g_mAnchorMaxSet){void* a[1]={v}; g_ri(g_mAnchorMaxSet,tr,a,&e);}
+    v[0]=0.5f;v[1]=0.5f; if(g_mPivotSet){void* a[1]={v}; g_ri(g_mPivotSet,tr,a,&e);}
+    v[0]=0;v[1]=0; if(g_mSetSizeDelta){void* a[1]={v}; g_ri(g_mSetSizeDelta,tr,a,&e);}
+    void* tp[1]={g_v217TextType}; e=NULL; void* txt=g_ri(g_mAddComponent,go,tp,&e);
+    snprintf(b,sizeof(b),"addlabel child=%p tr=%p Text=%p exc=%p",go,tr,txt,e); v213_say(b); if(!txt||e)return;
+    void* srcGo=g_v213Src?g_ri(g_mGetGO,g_v213Src,NULL,&e):NULL; void* wrap=srcGo?find_text_component(srcGo):NULL; void* oldText=wrap?*(void**)((char*)wrap+0x20):NULL;
+    snprintf(b,sizeof(b),"addlabel srcGo=%p BXP=%p oldUGUIText=%p",srcGo,wrap,oldText); v213_say(b);
+    void* mGetFont=g_gm(g_v217TextCls,"get_font",0); void* mSetFont=g_gm(g_v217TextCls,"set_font",1); void* font=NULL;
+    if(oldText&&mGetFont){e=NULL; font=g_ri(mGetFont,oldText,NULL,&e); snprintf(b,sizeof(b),"addlabel font=%p exc=%p",font,e); v213_say(b);}
+    if(font&&mSetFont){void* a[1]={font}; e=NULL; g_ri(mSetFont,txt,a,&e); snprintf(b,sizeof(b),"addlabel set_font exc=%p",e); v213_say(b);}
+    void* mSetText=g_gm(g_v217TextCls,"set_text",1); if(mSetText&&g_sNew){void* a[1]={g_sNew("\xE5\xA4\x9A\xE4\xBA\xBA\xE8\x81\x94\xE6\x9C\xBA")}; e=NULL; g_ri(mSetText,txt,a,&e); snprintf(b,sizeof(b),"addlabel set_text exc=%p",e); v213_say(b);}
+    void* mSetSize=g_gm(g_v217TextCls,"set_fontSize",1); if(mSetSize){int32_t fs=36; void* a[1]={&fs}; e=NULL; g_ri(mSetSize,txt,a,&e); snprintf(b,sizeof(b),"addlabel set_fontSize exc=%p",e); v213_say(b);}
+    void* mSetAlign=g_gm(g_v217TextCls,"set_alignment",1); if(mSetAlign){int32_t al=4; void* a[1]={&al}; e=NULL; g_ri(mSetAlign,txt,a,&e);}
+    void* mSetH=g_gm(g_v217TextCls,"set_horizontalOverflow",1); if(mSetH){int32_t ov=1; void* a[1]={&ov}; e=NULL; g_ri(mSetH,txt,a,&e);}
+    void* mSetV=g_gm(g_v217TextCls,"set_verticalOverflow",1); if(mSetV){int32_t ov=1; void* a[1]={&ov}; e=NULL; g_ri(mSetV,txt,a,&e);}
+    void* gc=v212_cf(g_v212UiImg,"UnityEngine.UI","Graphic"); void* mc=gc?g_gm(gc,"set_color",1):NULL; if(mc){float col[4]={1,1,1,1}; void* a[1]={col}; e=NULL; g_ri(mc,txt,a,&e); snprintf(b,sizeof(b),"addlabel set_color exc=%p",e); v213_say(b);}
+    void* mr=gc?g_gm(gc,"set_raycastTarget",1):NULL; if(mr){unsigned char z=0; void* a[1]={&z}; e=NULL; g_ri(mr,txt,a,&e);}
+    g_v213LabelGo=go; g_v213LabelText=txt; v213_say("addlabel DONE");
+}
+
+static void* wb_get_base(void){ if(!g_typeBase||!find_active_objects||!g_alg) return NULL; void* a=find_active_objects(g_typeBase); if(!a) return NULL; int n=(int)g_alg(a); return n>0?((void**)((char*)a+0x20))[0]:NULL; }
+static void v220_cmd_diagwb(void){ char b[420]; void* base=wb_get_base(); void* wb=base?*(void**)((char*)base+0x30):NULL; void* pl=base?*(void**)((char*)base+0x40):NULL; void* sl=base?*(void**)((char*)base+0x28):NULL; void* snd=base?*(void**)((char*)base+0x38):NULL; void* inp=base?*(void**)((char*)base+0x50):NULL; snprintf(b,sizeof(b),"diagwb base=%p worldBase=%p planetLoader=%p sceneLoader=%p sound=%p input=%p",base,wb,pl,sl,snd,inp); v213_say(b); if(wb){void* tm=*(void**)((char*)wb+0x20); void* iw=*(void**)((char*)wb+0x28); void* pa=*(void**)((char*)wb+0x30); void* st=*(void**)((char*)wb+0x38); snprintf(b,sizeof(b),"diagwb wb.timeManager=%p insideWorld=%p paths=%p settings=%p",tm,iw,pa,st); v213_say(b);} }
+static void v220_cmd_loadworld(void){ void* e=0; char b[260]; if(!g_mLoadWorldScene||!g_typeSceneLoader||!g_alg){v213_say("loadworld: missing");return;} void* arr=find_active_objects(g_typeSceneLoader); int n=arr?(int)g_alg(arr):-1; snprintf(b,sizeof(b),"loadworld instances=%d",n); v213_say(b); if(!arr||n<=0)return; void* inst=((void**)((char*)arr+0x20))[0]; int32_t zero=0; void* a[1]={&zero}; void* r=g_ri(g_mLoadWorldScene,inst,a,&e); snprintf(b,sizeof(b),"loadworld ret=%p exc=%p inst=%p",r,e,inst); v213_say(b); if(e) log_exc(e,"repl-loadworld:"); else g_enterReq=1; }
+
+static int ensure_tmp_world(char* out, int cap);
+static volatile int g_v221LsDone=0, g_v221LsOK=0, g_v221LoadArmed=0;
+__attribute__((noinline, used)) static void v221_ls_cb(void* self, int arg, void* mi){ (void)self; (void)mi; g_v221LsOK=(arg!=0)?1:0; g_v221LsDone=1; char cb[140]; snprintf(cb,sizeof(cb),"v221: *** LoadSolarSystem callback success=%d ***\n",g_v221LsOK); log_app(cb); }
+static int v221_begin_world(void){
+    char b[320]; void* e=NULL;
+    if(!g_mWorldRefCls||!g_mWorldRefCtor1||!g_mWorldRefLoadSet||!g_mLoadSolarSystem){ v213_say("worlddirect: WorldReference/LoadSolarSystem plumbing missing"); return 0; }
+    char wn[128]; wn[0]=0; if(!ensure_tmp_world(wn,sizeof(wn))){ v213_say("worlddirect: ensure_tmp_world failed"); return 0; }
+    void* wr=g_mNewObj(g_mWorldRefCls); if(!wr){v213_say("worlddirect: WR alloc failed");return 0;}
+    if(g_sNew){void* a[1]={g_sNew(wn)}; e=NULL; g_ri(g_mWorldRefCtor1,wr,a,&e);} else e=NULL;
+    snprintf(b,sizeof(b),"worlddirect: WR=%p ctor exc=%p",wr,e); v213_say(b); if(e){log_exc(e,"v221-wr:");return 0;}
+    e=NULL; void* ws=g_ri(g_mWorldRefLoadSet,wr,NULL,&e);
+    snprintf(b,sizeof(b),"worlddirect: WS=%p load exc=%p",ws,e); v213_say(b); if(!ws||e){if(e)log_exc(e,"v221-ws:");return 0;}
+    g_v221Wr=wr; g_v221Ws=ws;
+    { void* md=*(void**)((char*)ws+0x18); int mv=-1; if(md) mv=*(int*)((char*)md+0x10); snprintf(b,sizeof(b),"v222: ws=%p modeObj=%p mode=%d",ws,md,mv); v213_say(b); }
+    void* base=wb_get_base(); void* wb=base?*(void**)((char*)base+0x30):NULL; void* pl=base?*(void**)((char*)base+0x40):NULL;
+    if(!wb||!pl){v213_say("worlddirect: wb/pl missing");return 0;}
+    g_v221Wb=wb; g_v221Pl=pl;
+    *(void**)((char*)wb+0x30)=wr; *(void**)((char*)wb+0x38)=ws;
+    snprintf(b,sizeof(b),"worlddirect: wb=%p paths=%p settings=%p",wb,*(void**)((char*)wb+0x30),*(void**)((char*)wb+0x38)); v213_say(b);
+    void* logCls=g_v221MsgCls; void* logObj=NULL;
+    if(logCls&&g_mNewObj){ logObj=g_mNewObj(logCls); void* lc=g_gm?g_gm(logCls,".ctor",0):NULL; if(lc){e=NULL;g_ri(lc,logObj,NULL,&e);} }
+    snprintf(b,sizeof(b),"worlddirect: logCls=%p logObj=%p",logCls,logObj); v213_say(b); if(!logObj)return 0;
+    void* tact=g_mgp?g_mgp(g_mLoadSolarSystem,2):NULL; void* actCls=tact&&g_tgoc?g_tgoc(tact):NULL; void* del=NULL;
+    if(actCls&&g_mNewObj){ del=g_mNewObj(actCls); if(del){ int mp=(g_doffMethodPtr>=0)?g_doffMethodPtr:0x10, ii=(g_doffInvokeImpl>=0)?g_doffInvokeImpl:0x18, mth=(g_doffMethod>=0)?g_doffMethod:0x28; *(void**)((char*)del+mp)=(void*)v221_ls_cb; *(void**)((char*)del+ii)=(void*)v221_ls_cb; void* inv=g_gm?g_gm(actCls,"Invoke",1):NULL; *(void**)((char*)del+mth)=inv; snprintf(b,sizeof(b),"worlddirect: actCls=%p del=%p inv=%p",actCls,del,inv); v213_say(b); } }
+    if(!del)return 0;
+    { void* holder=*(void**)((char*)pl+0x50); int act=-1; if(holder&&g_mGoActive){ e=NULL; void* r=g_ri(g_mGoActive,holder,NULL,&e); if(r&&!e) act=(int)*(unsigned char*)g_unbox(r); } snprintf(b,sizeof(b),"worlddirect: holder=%p activeIH=%d",holder,act); v213_say(b); if(holder&&g_mSetActive2){ int32_t z=0; void* a[1]={&z}; e=NULL; g_ri(g_mSetActive2,holder,a,&e); snprintf(b,sizeof(b),"worlddirect: SetActive(false) holder exc=%p",e); v213_say(b); } }
+    g_v221LsDone=0; g_v221LsOK=0; g_v221LoadArmed=0;
+    void* pa[3]={ws,logObj,del}; e=NULL; void* r=g_ri(g_mLoadSolarSystem,pl,pa,&e);
+    snprintf(b,sizeof(b),"worlddirect: LoadSolarSystem ret=%p exc=%p done=%d ok=%d",r,e,g_v221LsDone,g_v221LsOK); v213_say(b); if(e)log_exc(e,"v221-ls:");
+    return 1;
+}
+
+static void v222_diagcareer(void){ char b[420]; void* base=wb_get_base(); void* wb=base?*(void**)((char*)base+0x30):NULL; void* ws=wb?*(void**)((char*)wb+0x38):NULL; void* md=ws?*(void**)((char*)ws+0x18):NULL; int mv=(md?*(int*)((char*)md+0x10):-1); void* cm=NULL; if(g_v222CareerMainField&&g_staticGet) g_staticGet(g_v222CareerMainField,&cm); void* cs=cm?*(void**)((char*)cm+0x20):NULL; snprintf(b,sizeof(b),"diagcareer wb=%p paths=%p settings=%p ws.mode=%p mode=%d careerCls=%p mainField=%p careerMain=%p careerState=%p",wb,wb?*(void**)((char*)wb+0x30):NULL,ws,md,mv,g_v222CareerCls,g_v222CareerMainField,cm,cs); v213_say(b); }
+
+static int g_v223Tried=0,g_v223Done=0;
+static void v223_patch_career_hasfeature(void){
+    if(g_v223Done||g_v223Tried) return; g_v223Tried=1; if(!g_base){g_v223Tried=0;return;}
+    uintptr_t a=g_base+0x192D464; uintptr_t pg=a&~((uintptr_t)4095);
+    void* hh=dlopen("libc.so",RTLD_NOW); int(*mp)(void*,size_t,int)=hh?dlsym(hh,"mprotect"):NULL;
+    char b[220]; unsigned int o0=*(volatile unsigned int*)a,o1=*(volatile unsigned int*)(a+4); if(!mp){log_app("v223: mprotect missing\n");return;}
+    if(mp((void*)pg,4096,7)!=0){log_app("v223: mprotect fail\n");return;}
+    *(volatile unsigned int*)a=0x52800020u; *(volatile unsigned int*)(a+4)=0xD65F03C0u; __builtin___clear_cache((char*)a,(char*)a+8);
+    g_v223Done=1; snprintf(b,sizeof(b),"v223: Career.HasFeature patched return true addr=%p orig=%08x/%08x now=52800020/d65f03c0\n",(void*)a,o0,o1); log_app(b);
+}
+
+static int g_v231Tried=0,g_v231Done=0;
+static void v231_patch_movemodule_start(void){
+    if(g_v231Done||g_v231Tried) return; g_v231Tried=1; if(!g_base){g_v231Tried=0;return;}
+    uintptr_t a=g_base+0x1919B38; uintptr_t pg=a&~((uintptr_t)4095);
+    void* hh=dlopen("libc.so",RTLD_NOW); int(*mp)(void*,size_t,int)=hh?dlsym(hh,"mprotect"):NULL;
+    char b[220]; unsigned int o0=*(volatile unsigned int*)a; if(!mp){log_app("v231: mprotect missing\n");return;}
+    if(mp((void*)pg,4096,7)!=0){log_app("v231: mprotect fail\n");return;}
+    *(volatile unsigned int*)a=0xD65F03C0u; __builtin___clear_cache((char*)a,(char*)a+4);
+    g_v231Done=1; snprintf(b,sizeof(b),"v231: MoveModule.Start patched RET addr=%p orig=%08x\n",(void*)a,o0); log_app(b);
+}
+
+static int g_v233Tried=0,g_v233Done=0;
+static void v233_patch_resource_init(void){
+    if(g_v233Done||g_v233Tried) return; g_v233Tried=1; if(!g_base){g_v233Tried=0;return;}
+    uintptr_t a=g_base+0x1829578; uintptr_t pg=a&~((uintptr_t)4095);
+    void* hh=dlopen("libc.so",RTLD_NOW); int(*mp)(void*,size_t,int)=hh?dlsym(hh,"mprotect"):NULL;
+    char b[220]; unsigned int o0=*(volatile unsigned int*)a; if(!mp){log_app("v233: mprotect missing\n");return;}
+    if(mp((void*)pg,4096,7)!=0){log_app("v233: mprotect fail\n");return;}
+    *(volatile unsigned int*)a=0xD65F03C0u; __builtin___clear_cache((char*)a,(char*)a+4);
+    g_v233Done=1; snprintf(b,sizeof(b),"v233: ResourceModule.IFJIEJHKLGJ patched RET addr=%p orig=%08x\n",(void*)a,o0); log_app(b);
+}
+
+static void v213_repl_poll(void){
+    v216_patch_audio_noop();
+    const char* path=dp("sfsmp-cmd.txt"); FILE* f=fopen(path,"rb"); if(!f) return; char line[512]; if(!fgets(line,sizeof(line),f)){fclose(f);return;} fclose(f); unlink(path);
+    size_t L=strlen(line); while(L>0 && (line[L-1]=='\n'||line[L-1]=='\r'||line[L-1]==' '||line[L-1]=='\t')) line[--L]=0; if(!L) return;
+    char b[620]; snprintf(b,sizeof(b),"v213: >>> %s",line); log_app(b);
+    if(strcmp(line,"help")==0){ v213_say("cmds: help | status | newgo NAME | newgorect NAME | addrect | addimage | addbutton | addtmp | addle | parent | size W H | imagecolor R G B A | leprefs W H | tmpstyle | bind | rebuild"); return; }
+    if(strcmp(line,"status")==0){ v213_status(); return; }
+    if(strcmp(line,"addimage")==0){ v213_cmd_add("image"); return; }
+    if(strcmp(line,"addbutton")==0){ v213_cmd_add("button"); return; }
+    if(strcmp(line,"addtmp")==0){ v213_cmd_add("tmp"); return; }
+    if(strcmp(line,"addle")==0){ v213_cmd_add("le"); return; }
+    if(strcmp(line,"addrect")==0){ v213_cmd_add("rect"); return; }
+    if(strcmp(line,"parent")==0){ v213_cmd_parent(); return; }
+    if(strcmp(line,"tmpstyle")==0){ v213_cmd_tmpstyle(); return; }
+    if(strcmp(line,"bind")==0){ v213_cmd_bind(); return; }
+    if(strcmp(line,"invoke")==0){ v213_cmd_invoke(); return; }
+    if(strcmp(line,"target")==0){ v213_cmd_target(); return; }
+    if(strcmp(line,"raycast")==0){ v213_cmd_raycast(); return; }
+    if(strcmp(line,"aslast")==0){ v213_cmd_aslast(); return; }
+    if(strcmp(line,"addsfsbtn")==0){ v213_cmd_addsfsbtn(); return; }
+    if(strcmp(line,"sfsbind")==0){ v213_cmd_sfsbind(); return; }
+    if(strcmp(line,"addlabel")==0){ v217_cmd_addlabel(); return; }
+    if(strcmp(line,"diagwb")==0){ v220_cmd_diagwb(); return; }
+    if(strcmp(line,"loadworld")==0){ v220_cmd_loadworld(); return; }
+    if(strcmp(line,"worlddirect")==0){ v221_begin_world(); return; }
+    if(strcmp(line,"diagcareer")==0){ v222_diagcareer(); return; }
+    if(strncmp(line,"mpjoin ",7)==0 && line[7]){ char jb[160]; snprintf(jb,sizeof(jb),"mpjoin -> %s",line+7); v213_say(jb); ux_connect_started(); mp_net_connect(line+7); return; }
+    if(strcmp(line,"rebuild")==0){ if(g_mForceRebuild&&g_v213Parent){void* a[1]={g_v213Parent}; void* e=0; g_ri(g_mForceRebuild,NULL,a,&e); snprintf(b,sizeof(b),"rebuild exc=%p",e); v213_say(b);} else v213_say("rebuild: missing"); return; }
+    if(strncmp(line,"newgorect ",10)==0){ v213_cmd_newrect(line+10); return; }
+    if(strncmp(line,"newgo ",6)==0){ v213_cmd_newgo(line+6); return; }
+    { float a,b2,c,d; if(sscanf(line,"size %f %f",&a,&b2)==2){ v213_cmd_size(a,b2); return; } if(sscanf(line,"imagecolor %f %f %f %f",&a,&b2,&c,&d)==4){ v213_cmd_imagecolor(a,b2,c,d); return; } if(sscanf(line,"leprefs %f %f",&a,&b2)==2){ v213_cmd_leprefs(a,b2); return; } }
+    v213_say("unknown command (type help)");
+}
+
 static void* g_orig_wt_update=NULL;
 static void hook_worldtime(void* self){
     /* 不在世界里自动探测：加载期间调用 FindObjectsOfType 会把主线程卡死 */
@@ -2798,7 +3112,7 @@ static void probe_now_check(void){
 
 /* ---- v70: 让游戏自己去装「真世界」 ------------------------------------------
  * 硬调 LoadWorldScene 只切场景，行星/存档没装 ⇒ 每帧 NullReferenceException（Location.get_Height），
- * 时间停住、汉堡菜单点不动。改用 SFS.WorldBase.FAELUUBBVIPEYYXS.EnterWorld(worldName, cb)：
+ * 时间停住、汉堡菜单点不动。改用 SFS.WorldBase.AZPQLZXEQHZLMLBA.EnterWorld(worldName, cb)：
  * 它就是世界卡片「开始游戏」背后的成品链路（读 Saving/Worlds/<名> 的存档 + 星系）。
  */
 /* ---- v97: 存档根目录动态探测 -------------------------------------------------
@@ -2929,7 +3243,7 @@ static int enter_world_official(void){
 /* ================= v74: 在手机端生成远端火箭 =================
  * 数据来源：mp_net.c 解出的 CreateRocket 整棵零件树（mp_types.h: mp_rrocket_t）。
  * 生成方式：手工填一个 RocketSave，再调游戏自己的
- *   SFS.World.WQPAXLGGCOAUZEOA.LoadRocket(RocketSave, out bool)   RVA 0x18F31D8
+ *   SFS.World.MADYFBHJYGZBEUTU.LoadRocket(RocketSave, out bool)   RVA 0x18F31D8
  * 让游戏自己建零件/关节/分级，避免我们手工拼 Part 组件。
  * 偏移依据 dump: RocketSave 0x10/0x18/0x20/0x24/0x28/0x2C/0x30/0x38/0x40/0x48、
  * PartSave 0x10..0x48、JointSave 0x10/0x14、StageSave 0x10/0x18、LocationData 0x10/0x18/0x28。
@@ -2960,7 +3274,7 @@ static int rr_snapshot(void** out, int cap){
     if(!out || cap<=0) return 0;
     if(!g_findMethod || !g_typeObj || !g_alg) return 0;
     void* params[1]; params[0]=g_typeObj; void* e=NULL;
-    void* arr=g_ri(g_findMethod,NULL,params,&e);
+    unsigned char oldInc=g_findIncFalse; g_findIncFalse=1; void* arr=find_active_objects(params[0]); g_findIncFalse=oldInc;
     if(!arr || e) return 0;
     /* v116: 数组元素个数来自 il2cpp_array_length；把它和 cap 夹取后，
      * 还要保证 +0x20 数据区本身不会越界读 —— 之前 out[] 是调用方栈上的定长数组，
@@ -3031,7 +3345,7 @@ static void* rr_mk_part(mp_rpart_t* pt){
         if(d){ void* e=NULL; g_ri(g_mDictNumCtor,d,NULL,&e); int k;
             for(k=0;k<pt->nnv && k<MP_RV_NUM;k++){
                 double dv=pt->nv[k].v; void* a[2]; a[0]=g_sNew(pt->nv[k].name); a[1]=&dv; e=NULL;
-                g_ri(g_mAddNum,d,a,&e);
+                g_ri(g_mAddNum,d,a,&e); if(k==0){char vd[120]; snprintf(vd,sizeof(vd),"v161 numAdd exc=%p",e); v213_say(vd);}
             }
             *(void**)((char*)ps+0x30)=d; }
     }
@@ -3040,7 +3354,7 @@ static void* rr_mk_part(mp_rpart_t* pt){
         if(d){ void* e=NULL; g_ri(g_mDictTogCtor,d,NULL,&e); int k;
             for(k=0;k<pt->ntv && k<MP_RV_TOG;k++){
                 unsigned char bv=(unsigned char)(pt->tv[k].v?1:0); void* a[2]; a[0]=g_sNew(pt->tv[k].name); a[1]=&bv; e=NULL;
-                g_ri(g_mAddTog,d,a,&e);
+                g_ri(g_mAddTog,d,a,&e); if(k==0){char vd[120]; snprintf(vd,sizeof(vd),"v161 togAdd exc=%p",e); v213_say(vd);}
             }
             *(void**)((char*)ps+0x38)=d; }
     }
@@ -3254,7 +3568,7 @@ static void rr_try_spawn(int i){
     mp_rrocket_t* rr=mp_rr_at(i);
     if(!rr || !rr->has_structure) return;
     if(g_rrSpawned[i]) return;
-    if(g_rrTries[i] >= 3) return;
+    if(g_rrTries[i] >= 30) return;
     if(!strstr(g_sceneName,"World_Mobile")) return;
     if(!g_mLoadRocket || !g_rsCls){ log_app("v74: LoadRocket not resolved\n"); return; }
     g_rrTries[i]++;
@@ -3285,6 +3599,7 @@ static void rr_try_spawn(int i){
           log_app(b);
           return;   /* g_rrSpawned 保持 0，下轮重试 */
       }
+      if(g_mGetGO && g_mSetActive2){ void* ge=NULL; void* sgo=g_ri(g_mGetGO,spawned,NULL,&ge); if(sgo&&!ge){ int32_t one=1; void* ga[1]={&one}; void* se=NULL; g_ri(g_mSetActive2,sgo,ga,&se); { char sb[140]; snprintf(sb,sizeof(sb),"v224: activate spawned rocket go=%p exc=%p\n",sgo,se); log_app(sb); } } }
       g_rrSpawned[i]=1;
       g_rrRocket[i]=spawned;
       g_rrDbgSteps[i]=8;
@@ -3678,7 +3993,7 @@ static void pin_view_to_launchpad(void){
     }
     /* Base 实例 */
     void* p1[1]; p1[0] = g_typeBase; void* e = NULL;
-    void* arr = g_ri(g_findMethod, NULL, p1, &e);
+    void* arr = find_active_objects(p1[0]);
     int n = (arr && !e) ? (int)g_alg(arr) : -1;
     snprintf(b,sizeof(b),"v100: base instances=%d exc=%p\n", n, e); log_app(b);
     if(!arr || e || n <= 0) { log_app("v100: pin aborted (no Base)\n"); return; }
@@ -3711,12 +4026,92 @@ static void pin_view_to_launchpad(void){
     else { g_viewPinned = 1; log_app("v100: *** view pinned to launch pad ***\n"); }
 }
 
+
+static unsigned long long g_v237StableSince=0; static void* g_v237LoadingField=NULL;
+static int v237_loading_visible(void){
+    void* ld=NULL; if(g_v237LoadingField && g_staticGet) g_staticGet(g_v237LoadingField,&ld);
+    if(!ld || !g_mGoActive || !g_ri) return 0;
+    void* holder=*(void**)((char*)ld+0x28); if(!holder) return 0;
+    void* e=NULL; void* r=g_ri(g_mGoActive,holder,NULL,&e);
+    return (r && !e) ? (int)*(unsigned char*)g_unbox(r) : 0;
+}
+/* v225: step3 - auto-create the multiplayer button in the normal main-menu flow. */
+static void* g_v225Button=NULL, *g_v225Sfs=NULL;
+static int g_v225State=0, g_v225Cooldown=0;
+static void v225_auto_button_tick(void){
+    if(!g_ready || !g_typeBtn || !g_mGetGO || !g_gm || !g_mGetGO) return;
+    if(g_v225Cooldown>0){ g_v225Cooldown--; return; }
+    void* arr=find_active_objects(g_typeBtn); int n=(arr&&g_alg)?(int)g_alg(arr):0; if(n<=0) return;
+    int play=0, ours=0; void* e=NULL;
+    for(int i=0;i<n;i++){ void* btn=((void**)((char*)arr+0x20))[i]; if(!btn) continue; void* go=g_ri(g_mGetGO,btn,NULL,&e); if(!go||e){e=NULL;continue;} char nm[64]=""; obj_name(go,nm,sizeof(nm)); if(strcmp(nm,"Play Button")==0) play=1; if(strcmp(nm,"Multiplayer Button")==0) ours=1; }
+    if(!play || strcmp(g_sceneName,"Home_Mobile")!=0){ g_v237StableSince=0; if(g_v225State==1) g_v225State=0; return; }
+    if(v237_loading_visible()){ g_v237StableSince=0; return; }
+    if(ours){ g_v237StableSince=0; }
+    if(!ours){ unsigned long long nowms=v238_now_ms(); if(!g_v237StableSince) g_v237StableSince=nowms; else if(nowms-g_v237StableSince<1000) return; log_app("v237: Auto button gate open (stable >=1000ms, loading hidden)\n"); }
+    if(ours){ if(g_v225State!=1){ g_v225State=1; log_app("v225: multiplayer button already present\n"); } return; }
+    if(g_v225State==2){ g_v225Cooldown=600; g_v225State=0; return; }
+    g_v225State=1;
+    log_app("v225: main menu ready -> auto-create Multiplayer Button\n");
+    v213_cmd_newrect("Multiplayer Button");
+    if(!g_v213Go){ log_app("v225: newrect failed\n"); g_v225State=2; return; }
+    v213_cmd_parent(); if(!g_v213Parent){ log_app("v225: parent/Play Button failed\n"); g_v225State=2; return; }
+    v213_cmd_add("image"); v213_cmd_add("button"); v213_cmd_add("le");
+    if(!g_v213Img||!g_v213Btn||!g_v213Le){ log_app("v225: component add failed\n"); g_v225State=2; return; }
+    v213_cmd_imagecolor(0.12f,0.19f,0.29f,1.0f);
+    v213_cmd_size(280.0f,75.0f); v213_cmd_leprefs(280.0f,75.0f);
+    v213_cmd_addsfsbtn(); v213_cmd_sfsbind();
+    v217_cmd_addlabel();
+    g_v225Button=g_v213Go; g_v225Sfs=g_v213SfsBtn;
+    if(!g_v225Sfs||!g_v213LabelText){ log_app("v225: auto button incomplete (sfs/label missing)\n"); g_v225State=2; return; }
+    { char ab[240]; snprintf(ab,sizeof(ab),"v225: *** AUTO MP BUTTON CREATED go=%p sfs=%p label=%p ***\n",g_v225Button,g_v225Sfs,g_v213LabelText); log_app(ab); }
+    if(g_mSetActive2){ int32_t one=1; void* aa[1]={&one}; void* se=NULL; g_ri(g_mSetActive2,g_v225Button,aa,&se); log_app("v237: auto button activated (SetActive true)\n"); }
+    g_v225State=1;
+}
+
+
+/* v232: use the game's own LoadingScreen.Open(text, Func<bool> isReady) while entering multiplayer. */
+static void* g_v232Loading=NULL, *g_v232Deleg=NULL, *g_v235MenuCls=NULL, *g_v235LoadingField=NULL; static volatile int g_v232Gate=0;
+static int __attribute__((noinline)) v232_ready_cb(void* self, void* mi){ (void)self;(void)mi;
+    if(!g_v232Gate) return 1;
+    if(!g_ready || g_v226Wait>0) return 0;
+    if(!strstr(g_sceneName,"World_Mobile")) return 0;
+    if(!mp_is_joined()) return 0;
+    g_v232Gate=0; log_app("v232: loading ready (world + server joined) -> allow close\n"); return 1;
+}
+static void v232_loading_open(void){
+    if(!g_mNewObj || !g_gm || !g_mgp || !g_tgoc || !g_sNew || !g_staticGet || !g_v235LoadingField){ log_app("v232: loading open skipped (menu plumbing missing)\n"); return; }
+    void* loading=NULL; g_staticGet(g_v235LoadingField,&loading); if(!loading){ log_app("v235: Menu.loading null\n"); return; }
+    void* lc=g_mObjGetClass(loading); { const char* cnm=(g_mClassGetName&&lc)?g_mClassGetName(lc):"?"; char cb[160]; snprintf(cb,sizeof(cb),"v232: loading obj=%p cls=%p clsName=%s\n",loading,lc,cnm); log_app(cb); } void* mOpen=lc?g_gm(lc,"Open",2):NULL; if(!mOpen){ mOpen=lc?g_gm(lc,"Open",1):NULL; } if(!mOpen){ log_app("v232: LoadingScreen.Open(string,Func<bool>) not found\n"); return; }
+    void* pt=g_mgp(mOpen,1); void* fcls=pt?g_tgoc(pt):NULL; if(!fcls){ log_app("v232: Func<bool> class missing\n"); return; }
+    void* del=g_mNewObj(fcls); if(!del){ log_app("v232: Func<bool> alloc failed\n"); return; }
+    int mp=(g_doffMethodPtr>=0)?g_doffMethodPtr:0x10, ii=(g_doffInvokeImpl>=0)?g_doffInvokeImpl:0x18, mth=(g_doffMethod>=0)?g_doffMethod:0x28;
+    *(void**)((char*)del+mp)=(void*)v232_ready_cb; *(void**)((char*)del+ii)=(void*)v232_ready_cb; *(void**)((char*)del+mth)=g_gm(fcls,"Invoke",0);
+    void* str=g_sNew("\xE5\x8A\xA0\xE8\xBD\xBD\xE4\xB8\xAD..."); void* a[2]={str,del}; void* e=NULL;
+    g_v232Gate=1; g_v232Loading=loading; g_v232Deleg=del; g_ri(mOpen,loading,a,&e);
+    { char b[220]; snprintf(b,sizeof(b),"v232: LoadingScreen.Open(加载中, isReady=world+server joined) loading=%p exc=%p\n",loading,e); log_app(b); if(e) log_exc(e,"v232-open:"); }
+}
+
 static void hook_update(void* self){
     int f = __sync_add_and_fetch(&g_frame, 1);
+    if(!g_v216Done) v216_patch_audio_noop();
+    if(!g_v223Done) v223_patch_career_hasfeature();
+    if(!g_v233Done) v233_patch_resource_init();
+    if(!g_v231Done) v231_patch_movemodule_start();
+    if(g_ready && (f % 15)==0) v213_repl_poll();
+    if(g_ready && (f % 30)==0) v225_auto_button_tick();
+    if(g_ready && g_v221Wr && g_v221Ws && strstr(g_sceneName,"World_Mobile")){ void* rb=wb_get_base(); void* rwb=rb?*(void**)((char*)rb+0x30):NULL; if(rwb){ void* rp=*(void**)((char*)rwb+0x30); void* rs=*(void**)((char*)rwb+0x38); if(!rp||!rs){ *(void**)((char*)rwb+0x30)=g_v221Wr; *(void**)((char*)rwb+0x38)=g_v221Ws; char rbl[220]; snprintf(rbl,sizeof(rbl),"v222: restored wb paths/settings (was %p/%p -> %p/%p)\n",rp,rs,g_v221Wr,g_v221Ws); log_app(rbl); } } }
+    if(g_v221LsDone && !g_v221LoadArmed){ g_v221LoadArmed=1; char ldb[300]; snprintf(ldb,sizeof(ldb),"v221: LoadSolarSystem done=%d ok=%d -> commit state\n",g_v221LsDone,g_v221LsOK); log_app(ldb); if(g_v221LsOK){
+        void* vwb=g_v221Wb; void* vws=g_v221Ws; void* viw=vwb?*(void**)((char*)vwb+0x28):NULL; void* ce=NULL; int commitok=1;
+        snprintf(ldb,sizeof(ldb),"v230: commit stored wb=%p settings=%p insideObj=%p\n",vwb,vws,viw); log_app(ldb);
+        if(viw){ void* ic=g_mObjGetClass(viw); void* sv=v213_findm(ic,"set_Value",1); if(sv){ unsigned char z=1; void* aa[1]={&z}; g_ri(sv,viw,aa,&ce); snprintf(ldb,sizeof(ldb),"v221: insideWorld.set_Value(true) exc=%p\n",ce); log_app(ldb); if(ce) commitok=0; } else { *(unsigned char*)((char*)viw+0x10)=1; log_app("v221: insideWorld setter missing -> field fallback\n"); } } else { commitok=0; log_app("v232: insideObj null -> retry\n"); }
+        int sbxok=0; if(g_v221SbxMainField && g_staticGet){ void* sbx=NULL; g_staticGet(g_v221SbxMainField,&sbx); if(sbx&&vws){ void* cheats=*(void**)((char*)vws+0x30); *(void**)((char*)sbx+0xD8)=cheats; void* ui=v213_findm(g_mObjGetClass(sbx),"UpdateUI",1); ce=NULL; if(ui){ int32_t one=1; void* aa[1]={&one}; g_ri(ui,sbx,aa,&ce); } snprintf(ldb,sizeof(ldb),"v221: SandboxSettings main=%p cheats=%p UpdateUI exc=%p\n",sbx,cheats,ce); log_app(ldb); if(!ce) sbxok=1; } else log_app("v221: SandboxSettings main/ws missing\n"); } else log_app("v221: SandboxSettings class/main field missing\n");
+        if(!sbxok) log_app("v234: SandboxSettings.main unavailable -> skip UI update, continue world enter\n");
+        if(commitok){ g_wantLoadWorld=1; g_loadWorldDone=0; g_loadWorldTries=0; log_app("v232: world state committed OK -> schedule LoadWorldScene\n"); } else { g_v221LoadArmed=0; log_app("v232: commit failed -> retry next frame\n"); }
+    } }
     if (g_ready && g_do_clone){ g_do_clone = 0; if (read_mode() == 5) native_window_test(); else if (read_mode() == 6) native_mods_open(); else if (read_mode() == 9) noj_open(1); else if (read_mode() == 11) native_text_input();  else mainmenu_button(); }
     if (g_ready && !g_cloneGo && (f % 3) == 0) {   /* v149: 90 帧(1.5s) 太慢，菜单出来后才补按钮 */
         if (g_mmInst == NULL && g_mmCls && g_mmMainField && g_staticGet) { void* v = NULL; g_staticGet(g_mmMainField, &v); g_mmInst = v; }
-        int _rm = read_mode(); if (g_mmInst && (_rm == 3 || _rm == 9 || _rm == 10 || _rm == 11 || _rm == 12 || _rm == 20)) { log_app("v41: auto-summon (main menu ready)\n"); mainmenu_button(); }
+        int _rm = read_mode(); if (g_mmInst && _rm == 20 && !g_v212Tried) { g_v212Tried=1; log_app("v213: main menu ready (REPL mode)\n"); }
     }
     if (g_ready && (f % 120) == 0) { int md = read_mode(); if (md == 9) noj_open(1); }
     if ((f % 300) == 0 && g_mmInst && g_mGoActive && g_mGetGO){
@@ -3859,38 +4254,36 @@ static void hook_update(void* self){
             } else { g_enterFallback = 0; log_app("v70: world scene reached via EnterWorld\n"); }
         }
     }
-    if (g_pendingEnter > 0) {
-        g_pendingEnter--;
-        if (g_pendingEnter == 30) force_timescale1("before-enter");
-        if (g_pendingEnter == 0) {
-            if (g_tiWasOpen) force_timescale1("dialog-still-open");
-            connect_and_enter_world();
-        }
+    if (g_pendingEnter > 0 && v238_now_ms() >= g_tiEnterAtMs) {
+        g_pendingEnter = 0;
+        if (g_tiWasOpen) force_timescale1("dialog-still-open");
+        connect_and_enter_world();
     }
+    if(g_v226Wait==-2 && g_ready && g_v221LoadArmed && strstr(g_sceneName,"World_Mobile")){ v232_loading_open(); g_v226ConnectAt=v238_now_ms()+3000; g_v226Wait=1; log_app("v226: world loaded -> defer server connect 3000ms\n"); }
+    if(g_v226Wait>0 && v238_now_ms()>=g_v226ConnectAt){ char eb[180]; snprintf(eb,sizeof(eb),"v226: stable world -> connecting %s\n",g_v226Ep); log_app(eb); ux_connect_started(); mp_net_connect(g_v226Ep); g_v226Wait=-1; }
     /* ---- v97: EnterWorld 回调置位后，由主线程这一帧去切场景 ------------------
      * 对应 WorldsMenu.OpenWorld(): delegate { Base.sceneLoader.LoadWorldScene(); }
      * 放在 hook_update（WorldTime.Update，UnityMain 线程）里调，和游戏自己的调用点同线程同阶段。 */
     if (g_wantLoadWorld && !g_loadWorldDone) {
         g_loadWorldTries++;
-        if (g_loadWorldTries >= 2) {          /* 回调那一帧先让游戏把 insideWorld 收尾做完 */
+        if (g_loadWorldTries >= 2) {
             g_wantLoadWorld = 0; g_loadWorldDone = 1;
-            char b[220];
-            snprintf(b,sizeof(b),"v173: calling LoadHubScene(false,false,false,false) after EnterWorld cb (tries=%d)\n", g_loadWorldTries); log_app(b);
+            char b[240];
+            snprintf(b,sizeof(b),"v219: calling LoadWorldScene(false) after EnterWorld cb (tries=%d)\n", g_loadWorldTries); log_app(b);
             if (g_mLoadWorldScene && g_typeSceneLoader && g_ri && g_findMethod) {
                 void* p1[1]; p1[0] = g_typeSceneLoader; void* e2 = NULL;
-                void* arr = g_ri(g_findMethod, NULL, p1, &e2);
+                void* arr = find_active_objects(p1[0]);
                 int n = (arr && !e2) ? (int)g_alg(arr) : -1;
-                snprintf(b,sizeof(b),"v97: sceneLoader instances=%d exc=%p\n", n, e2); log_app(b);
+                snprintf(b,sizeof(b),"v219: sceneLoader instances=%d exc=%p\n", n, e2); log_app(b);
                 if (arr && !e2 && n > 0) {
                     void* inst = ((void**)((char*)arr + 0x20))[0];
-                    int32_t f4[4] = {0,0,0,0}; void* pa[4]; pa[0]=&f4[0]; pa[1]=&f4[1]; pa[2]=&f4[2]; pa[3]=&f4[3];
-                    void* e3 = NULL; void* r = NULL;
-                    if (g_mLoadHubScene) r = g_ri(g_mLoadHubScene, inst, pa, &e3);
-                    else r = g_ri(g_mLoadWorldScene, inst, pa, &e3);   /* 兜底 */
-                    snprintf(b,sizeof(b),"v173: scene ret=%p exc=%p inst=%p hub=%d\n", r, e3, inst, g_mLoadHubScene?1:0); log_app(b);
-                    if (e3) log_exc(e3, "v173:");
+                    int32_t zero = 0; void* pa[1]; pa[0] = &zero;
+                    void* e3 = NULL; void* r = g_ri(g_mLoadWorldScene, inst, pa, &e3);
+                    snprintf(b,sizeof(b),"v219: LoadWorldScene ret=%p exc=%p inst=%p\n", r, e3, inst); log_app(b);
+                    if (e3) log_exc(e3, "v219:");
+                    else g_enterReq = 1;
                 }
-            } else log_app("v97: LoadWorldScene plumbing missing\n");
+            } else log_app("v219: LoadWorldScene plumbing missing\n");
         }
     }
     /* ---- v100: 世界加载完成后把视角钉到发射台（此时 WorldView.main 才存在）----
@@ -3905,7 +4298,7 @@ static void hook_update(void* self){
 }
 
 /* ================= v30: hand the callback to the game's own button factory =================
- * Evidence : class NOJZIZCFSEXSUEEX : MonoBehaviour, fields menuHolder 0x20,
+ * Evidence : class AGYEIUAMPZTHSWGI : MonoBehaviour, fields menuHolder 0x20,
  * fullButtonPrefab 0x90, buttonPrefab 0x88, List<...> 0x98; methods DrawFullButton(int,string,Action,bool)
  * RVA 0x18DDCF8, DrawButton 0x18DD1D0, DrawTitle 0x18DD5D4, DrawText 0x18DDC08, Open 0x18DD724,
  * Close 0x18DC824.  PC mods reach the same class through SFS.UI.ModGUI (absent on mobile: 0 hits).
@@ -3916,11 +4309,12 @@ static volatile int g_tramp_hits = 0;
 __attribute__((noinline, used)) static void action_trampoline(void* a, void* b, void* c, void* d){
     (void)a;(void)b;(void)c;(void)d;
     int n = __sync_add_and_fetch(&g_tramp_hits, 1);
-    char t[96]; snprintf(t,sizeof(t),"m5: *** ACTION TRAMPOLINE HIT n=%d ***\n", n); log_app(t);
-    page_show();
+    char t[96]; snprintf(t,sizeof(t),"m5: *** NATIVE ACTION HIT n=%d -> native_text_input ***\n", n); log_app(t);
+    native_text_input();
 }
 
 static void* make_action(void){
+    if (!g_mActionInvoke && g_actionCls && g_gm){ g_mActionInvoke=g_gm(g_actionCls,"Invoke",0); char rb[140]; snprintf(rb,sizeof(rb),"v210: late-bind Action.Invoke=%p cls=%p\n",g_mActionInvoke,g_actionCls); log_app(rb); }
     if (!g_mNewObj || !g_actionCls){ log_app("m5: cannot fake an Action (no object_new/Action class)\n"); return NULL; }
     void* del = g_mNewObj(g_actionCls);
     if (!del){ log_app("m5: object_new(System.Action) FAILED\n"); return NULL; }
@@ -3950,7 +4344,7 @@ static void panel_button(void){
     snprintf(b,sizeof(b),"m5: ===== panel route (mode=%d) =====\n", mode); log_app(b);
     if (!g_panelCls || !g_mDrawFull || !g_typePanel || !g_findMethod){ log_app("m5: panel plumbing missing\n"); return; }
     void* params[1]; params[0]=g_typePanel; void* exc=NULL;
-    void* arr = g_ri(g_findMethod, NULL, params, &exc);
+    void* arr = find_active_objects(params[0]);
     if (exc || !arr){ log_app("m5: panel FindObjectsOfType failed\n"); return; }
     int n=(int)g_alg(arr);
     snprintf(b,sizeof(b),"m5: panel instances=%d\n",n); log_app(b);
@@ -4337,11 +4731,11 @@ static void* worker(void* arg){
     void* coreImg=gi(coreA);
     char b[260];
 
-    g_rocketCls=cf(img,"SFS.World","FULMMHJZAEKABZAY");
+    g_rocketCls=cf(img,"SFS.World","GATZHEIIYUXBBSCG");
     if(!g_rocketCls){ log_app("v29: no Rocket\n"); return NULL; }
     void* objCls=cf(coreImg,"UnityEngine","Object");
     objCls_ = objCls;
-    g_findMethod=objCls?gm(objCls,"FindObjectsOfType",1):NULL;
+    g_findMethod=objCls?gm(objCls,"FindObjectsOfType",2):NULL;
     g_mDestroy=objCls?gm(objCls,"Destroy",1):NULL;
     if(!g_findMethod){ log_app("v29: no FindObjectsOfType\n"); return NULL; }
     g_typeObj=tgo(cgt(g_rocketCls));
@@ -4352,7 +4746,7 @@ static void* worker(void* arg){
     g_mGetRot=gm(g_rocketCls,"GetRotation",0);
 
     void* locCls = fLoc ? tgoc(fgt(fLoc)) : NULL;
-    if(!locCls) locCls=cf(img,"SFS.World","FNVQPOCIQHTEDVSZ");
+    if(!locCls) locCls=cf(img,"SFS.World","FDEBYXMAKCAIGDJI");
     if(locCls){ g_locCls = locCls; g_mGetValue = gm(locCls,"get_Value",0); g_mSetValue = gm(locCls,"set_Value",1); }
     { snprintf(b,sizeof(b),"v88: locCls=%p get_Value=%p set_Value=%p locOff=%d\n", locCls, g_mGetValue, g_mSetValue, g_offLoc); log_app(b); }
 
@@ -4393,9 +4787,9 @@ static void* worker(void* arg){
         select_instantiate(objCls, trCls);
         /* ---- v30: resolve the game's own panel factory (the SFS.UI.ModGUI window class) ---- */
         {
-            void* pcls = cf(img, "", "NOJZIZCFSEXSUEEX");
-            if(!pcls) pcls = cf(img, "SFS.UI", "NOJZIZCFSEXSUEEX");
-            if(!pcls) pcls = cf(img, "SFS.UI.ModGUI", "NOJZIZCFSEXSUEEX");
+            void* pcls = cf(img, "", "AGYEIUAMPZTHSWGI");
+            if(!pcls) pcls = cf(img, "SFS.UI", "AGYEIUAMPZTHSWGI");
+            if(!pcls) pcls = cf(img, "SFS.UI.ModGUI", "AGYEIUAMPZTHSWGI");
             size_t (*icnt)(void*) = (size_t(*)(void*))dlsym(h,"il2cpp_image_get_class_count");
             void* (*iget)(void*,int) = (void*(*)(void*,int))dlsym(h,"il2cpp_image_get_class");
             if(!pcls && icnt && iget){
@@ -4450,6 +4844,11 @@ static void* worker(void* arg){
         g_mGetComponent = goCls?gm(goCls,"GetComponent",1):NULL;
         void* tmpA = ao(d,"Unity.TextMeshPro");
         void* tmpImg = tmpA ? gi(tmpA) : NULL;
+        g_v212TmpImg = tmpImg;
+        if(tmpImg){ g_v212TmpCls = cf(tmpImg,"TMPro","TextMeshProUGUI"); if(!g_v212TmpCls) g_v212TmpCls = cf(tmpImg,"TMPro","TMP_Text"); }
+        if(g_v212TmpCls) g_v212TmpType = tgo(cgt(g_v212TmpCls));
+        { char tb[180]; snprintf(tb,sizeof(tb),"v214: TmpImg=%p TmpCls=%p TmpType=%p\n",tmpImg,g_v212TmpCls,g_v212TmpType); log_app(tb); }
+        { void* hh=dlopen("libil2cpp.so",RTLD_NOW); const char*(*gcn)(void*)=hh?dlsym(hh,"il2cpp_class_get_name"):NULL; int(*gia)(void*)=hh?dlsym(hh,"il2cpp_class_is_abstract"):NULL; const char* cn=(gcn&&g_v212TmpCls)?gcn(g_v212TmpCls):"?"; int ab=(gia&&g_v212TmpCls)?gia(g_v212TmpCls):-1; char tb2[200]; snprintf(tb2,sizeof(tb2),"v215: TmpClass name=%s abstract=%d type=%p\n",cn,ab,g_v212TmpType); log_app(tb2); }
         if(tmpImg) g_tmpCls = cf(tmpImg,"TMPro","TMP_Text");
         if(!g_tmpCls && tmpImg) g_tmpCls = cf(tmpImg,"TMPro","TextMeshProUGUI");
         if(g_tmpCls){ g_typeTmp = tgo(cgt(g_tmpCls)); g_mSetText = gm(g_tmpCls,"set_text",1); g_mGetText = gm(g_tmpCls,"get_text",0); }
@@ -4461,6 +4860,9 @@ static void* worker(void* arg){
     /* ---------- v32 resolve: main-menu button + input + layout ---------- */
     {
         void* uiA = ao(d,"UnityEngine.UI");                void* uiI = uiA?gi(uiA):NULL;
+        g_v212UiImg = uiI;
+        if(uiI){ g_v212ImgCls=cf(uiI,"UnityEngine.UI","Image"); g_v212BtnCls=cf(uiI,"UnityEngine.UI","Button"); if(g_v212ImgCls) g_v212ImgType=tgo(cgt(g_v212ImgCls)); if(g_v212BtnCls) g_v212BtnType=tgo(cgt(g_v212BtnCls)); }
+        if(uiI){ g_v217TextCls=cf(uiI,"UnityEngine.UI","Text"); if(g_v217TextCls) g_v217TextType=tgo(cgt(g_v217TextCls)); }
         void* uimA= ao(d,"UnityEngine.UIModule");          void* uimI= uimA?gi(uimA):NULL;
         void* inpA= ao(d,"UnityEngine.InputLegacyModule"); void* inpI= inpA?gi(inpA):NULL;
         void* goCls2 = cf(coreImg,"UnityEngine","GameObject");
@@ -4483,12 +4885,12 @@ static void* worker(void* arg){
         if(trCls){ g_mGetLocalScale=gm(trCls,"get_localScale",0); g_mSetLocalScale=gm(trCls,"set_localScale",1); }
         if(behCls) g_mSetEnabled=gm(behCls,"set_enabled",1);
         if(trCls)  g_mGetSiblingIndex=gm(trCls,"GetSiblingIndex",0);
-        g_btnCls=cf(img,"SFS.UI","HKAZNXTEGNSSTQLF");
+        g_btnCls=cf(img,"SFS.UI","HZWPGHQVMMONVPPE");
         if(g_btnCls){ g_typeBtn=tgo(cgt(g_btnCls));
             { void* f=cgfn(g_btnCls,"clickEvent"); if(f) g_offClick=fgo(f); }
             { void* f=cgfn(g_btnCls,"holdEvent");  if(f) g_offHold =fgo(f); }
             g_clickField=cgfn(g_btnCls,"clickEvent"); g_holdField=cgfn(g_btnCls,"holdEvent"); }
-        g_txtCls=cf(img,"SFS.UI","NDJCKINKYJCMZNTI");
+        g_txtCls=cf(img,"SFS.UI","BXPZCVCGFMXVLURV");
         if(g_txtCls){ g_typeTxt=tgo(cgt(g_txtCls)); g_mSetTxt=gm(g_txtCls,"set_Text",1); g_mGetTxt=gm(g_txtCls,"get_Text",0); }
         if(!g_actionCls) g_actionCls=cf(img,"System","Action");
         if(g_actionCls && g_gm && !g_mActionInvoke) g_mActionInvoke=g_gm(g_actionCls,"Invoke",0);
@@ -4497,9 +4899,9 @@ static void* worker(void* arg){
         g_holdEvtCls =cf(img,"SFS.UI","HoldUnityEvent");
         if(g_clickEvtCls){ g_mClickCtor=gm(g_clickEvtCls,".ctor",0); g_mEvtInvoke=gm(g_clickEvtCls,"Invoke",0); }
         if(g_holdEvtCls)  g_mHoldCtor =gm(g_holdEvtCls ,".ctor",0);
-        g_mmCls=cf(img,"SFS.UI","JNFOGGJGNMZRAZYH");
-        if(!g_mmCls) g_mmCls=cf(img,"SFS","JNFOGGJGNMZRAZYH");
-        if(!g_mmCls) g_mmCls=cf(img,"","JNFOGGJGNMZRAZYH");
+        g_mmCls=cf(img,"SFS.UI","FYWFEWPBSSKXMKJD");
+        if(!g_mmCls) g_mmCls=cf(img,"SFS","FYWFEWPBSSKXMKJD");
+        if(!g_mmCls) g_mmCls=cf(img,"","FYWFEWPBSSKXMKJD");
         if(g_mmCls){ g_mOpenCredits=gm(g_mmCls,"OpenCredits",0); g_mmMainField=cgfn(g_mmCls,"main"); }
         g_staticGet=(void(*)(void*,void*))dlsym(h,"il2cpp_field_static_get_value");
         g_gm=(void*(*)(void*,const char*,int))gm;
@@ -4522,17 +4924,17 @@ static void* worker(void* arg){
           }
           if(g_goCls2){ g_mSetActive2 = g_gm(g_goCls2,"SetActive",1); g_mGoActive = g_gm(g_goCls2,"get_activeInHierarchy",0); }
           snprintf(b,sizeof(b),"v44: trType=%p goCls=%p setActive=%p\n", g_trType2, g_goCls2, (void*)g_mSetActive2); log_app(b); }
-        g_tiCls  = cf(img,"SFS.UI","VCJMEXUSBHCVBJHA");
-        g_elemCls= cf(img,"SFS.UI","XPYDSZFDOLBQODKZ");
+        g_tiCls  = cf(img,"SFS.UI","OGGDUBWEFLWIQJLG");
+        g_elemCls= cf(img,"SFS.UI","HNFLYHQDXAMVSTCO");
         g_arrayNew=(void*(*)(void*, uintptr_t))dlsym(h,"il2cpp_array_new");
         if(g_tiCls){ g_mTiOpen=gm(g_tiCls,"Open",5); g_mElement2=gm(g_tiCls,"Element",2); }
         if(g_tmpCls){ g_mSetContentType=gm(g_tmpCls,"set_contentType",1); g_mActivateInput=gm(g_tmpCls,"ActivateInputField",0); }
-        g_boxCls = cf(img,"SFS.UI","TUXXAURTZSIFPXTZ");
+        g_boxCls = cf(img,"SFS.UI","BYVTGRIHEQPHWEMN");
         if(g_boxCls) g_mBoxOpen = gm(g_boxCls,"Open",0);
         g_evtSysCls = cf(coreImg,"UnityEngine.EventSystems","EventSystem");
         if(g_evtSysCls){ g_mSetSel = gm(g_evtSysCls,"SetSelectedGameObject",1);
                          g_mCurEvtSys = gm(g_evtSysCls,"get_current",0); }
-        g_rockCls = cf(img,"SFS.World","FULMMHJZAEKABZAY");
+        g_rockCls = cf(img,"SFS.World","GATZHEIIYUXBBSCG");
         if(g_rockCls){ g_rockType=tgo(cgt(g_rockCls)); }
         /* ---- v73: RocketSave (ctor(Rocket) RVA 0x1852640) 取完整结构 ---- */
         g_rsCls = cf(img,"SFS.World","RocketSave");
@@ -4542,8 +4944,8 @@ static void* worker(void* arg){
             snprintf(b,sizeof(b),"v73: RocketSave cls=%p ctor=%p\n", g_rsCls, g_mRsCtor); log_app(b);
         } else log_app("v73: RocketSave class NOT found\n");
         /* ---- v74: 远端火箭生成（LoadRocket + RocketSave 配套类） ---- */
-        g_spawnerCls = cf(img,"SFS.World","WQPAXLGGCOAUZEOA");
-        if(!g_spawnerCls) g_spawnerCls = cf(img,"","WQPAXLGGCOAUZEOA");
+        g_spawnerCls = cf(img,"SFS.World","MADYFBHJYGZBEUTU");
+        if(!g_spawnerCls) g_spawnerCls = cf(img,"","MADYFBHJYGZBEUTU");
         if(g_spawnerCls){
             g_mLoadRocket = gm(g_spawnerCls,"LoadRocket",2);
             snprintf(b,sizeof(b),"v74: spawner cls=%p LoadRocket=%p\n", g_spawnerCls, g_mLoadRocket); log_app(b);
@@ -4572,6 +4974,7 @@ static void* worker(void* arg){
                 if(g_dictTxtCls){ g_mDictTxtCtor=g_gm?g_gm(g_dictTxtCls,".ctor",0):NULL; g_mAddTxt=g_gm?g_gm(g_dictTxtCls,"Add",2):NULL; }
                 snprintf(b,sizeof(b),"v161: dict num=%p/%p tog=%p/%p txt=%p/%p\n",
                          g_dictNumCls,g_mAddNum,g_dictTogCls,g_mAddTog,g_dictTxtCls,g_mAddTxt); log_app(b);
+                snprintf(b,sizeof(b),"v161: ctors num=%p tog=%p txt=%p\n",g_mDictNumCtor,g_mDictTogCtor,g_mDictTxtCtor); log_app(b);
             }
             /* Int32 类：coreImg 未必是 corlib，用 StageSave.partIndexes 的 int[] 元素类反推 */
             g_int32Cls = cf(coreImg,"System","Int32");
@@ -4607,24 +5010,24 @@ static void* worker(void* arg){
           if(tCls){ g_mTimeScaleGet = gm(tCls,"get_timeScale",0); g_mTimeScaleSet = gm(tCls,"set_timeScale",1);
                     snprintf(b,sizeof(b),"v67: Time get=%.p set=%p\n", (void*)g_mTimeScaleGet, (void*)g_mTimeScaleSet); log_app(b); } }
         /* ---- v64: the game's own scene loader (world entry point) ---- */
-        g_sceneLoaderCls = cf(img,"SFS","USPVHOMQUKUGZPLU");
-        if(!g_sceneLoaderCls) g_sceneLoaderCls = cf(img,"","USPVHOMQUKUGZPLU");
+        g_sceneLoaderCls = cf(img,"SFS","VEIOSMTICHNXAQTA");
+        if(!g_sceneLoaderCls) g_sceneLoaderCls = cf(img,"","VEIOSMTICHNXAQTA");
         if(g_sceneLoaderCls){
             g_typeSceneLoader = tgo(cgt(g_sceneLoaderCls));
     /* v100: WorldView / Base / planetLoader / SpaceCenterData 解析 */
-    g_worldViewCls = cf(img,"SFS.World","ZIMVTWPJZBTPPXSR");
+    g_worldViewCls = cf(img,"SFS.World","VCITTKBBYXPJHPWC");
     if(g_worldViewCls){
         void* fs = cgfn(g_worldViewCls,"main");
         if(fs){ g_worldViewMainField = fs; }
         g_mSetViewLocation = gm(g_worldViewCls,"SetViewLocation",1);
     }
-    g_baseCls = cf(img,"SFS","RQOFTSKFXWRDBQCA");
+    g_baseCls = cf(img,"SFS","FGZWBJZIKYRZYKSD");
     if(g_baseCls){
         g_typeBase = cgt ? tgo(cgt(g_baseCls)) : NULL;
         void* fp = cgfn(g_baseCls,"planetLoader");
         if(fp) g_offPlanetLoader = (int)fgo(fp);
     }
-    g_plCls = cf(img,"SFS.WorldBase","YXHFAUIATGCKNHYQ");
+    g_plCls = cf(img,"SFS.WorldBase","JKDZHCPNQUEXLZBM");
     if(g_plCls){
         void* fs2 = cgfn(g_plCls,"spaceCenter");
         if(fs2) g_offSpaceCenter = (int)fgo(fs2);
@@ -4647,27 +5050,28 @@ static void* worker(void* arg){
             log_app(b);
         } else log_app("v64: scene loader class NOT found\n");
         /* ---- v70: 官方进世界链路 EnterWorld(string, Action) ---- */
-        g_wbCls = cf(img,"SFS.WorldBase","FAELUUBBVIPEYYXS");
-        if(!g_wbCls) g_wbCls = cf(img,"SFS","FAELUUBBVIPEYYXS");
-        if(!g_wbCls) g_wbCls = cf(img,"","FAELUUBBVIPEYYXS");
+        g_wbCls = cf(img,"SFS.WorldBase","AZPQLZXEQHZLMLBA");
+        if(!g_wbCls) g_wbCls = cf(img,"SFS","AZPQLZXEQHZLMLBA");
+        if(!g_wbCls) g_wbCls = cf(img,"","AZPQLZXEQHZLMLBA");
         if(g_wbCls){
             g_mEnterWorld = gm(g_wbCls,"EnterWorld",2);
             if(!g_mEnterWorld) g_mEnterWorld = gm(g_wbCls,"EnterWorld",1);
             snprintf(b,sizeof(b),"v70: worldBase cls=%p EnterWorld=%p\n", g_wbCls, g_mEnterWorld); log_app(b);
+            g_mWorldRefCls=cf(img,"SFS.WorldBase","WorldReference"); if(!g_mWorldRefCls) g_mWorldRefCls=cf(img,"","WorldReference"); if(g_mWorldRefCls){ g_mWorldRefCtor1=gm(g_mWorldRefCls,".ctor",1); g_mWorldRefLoadSet=gm(g_mWorldRefCls,"EAIDNNFLNLB",0); } g_mLoadSolarSystem=g_plCls?gm(g_plCls,"LoadSolarSystem",3):NULL; g_v221MsgCls=cf(img,"","PANNJGPGIHI"); if(!g_v221MsgCls) g_v221MsgCls=cf(img,"SFS.WorldBase","PANNJGPGIHI"); g_v221SbxCls=cf(img,"SFS.World","HTEOGZJQYNJSKDMH"); if(g_v221SbxCls) g_v221SbxMainField=cgfn(g_v221SbxCls,"main"); g_v222CareerCls=cf(img,"SFS.Career","KZTLDGWGABOCCTZM"); if(g_v222CareerCls) g_v222CareerMainField=cgfn(g_v222CareerCls,"main"); { char wb2[260]; snprintf(wb2,sizeof(wb2),"v221: WRcls=%p ctor=%p loadset=%p LoadSolarSystem=%p msg=%p\n",g_mWorldRefCls,g_mWorldRefCtor1,g_mWorldRefLoadSet,g_mLoadSolarSystem,g_v221MsgCls); log_app(wb2); }
         } else log_app("v70: world base class NOT found\n");
         { void* tc2=cf(coreImg,"UnityEngine","Transform"); if(tc2) g_mGetPosition=gm(tc2,"get_position",0); }
         snprintf(b,sizeof(b),"v46: rocket cls=%p type=%p getpos=%p\n", g_rockCls,g_rockType,(void*)g_mGetPosition); log_app(b);
-        g_toastCls = cf(img,"SFS.UI","EJIHSVFRLSOQRBJE");
+        g_toastCls = cf(img,"SFS.UI","NRTPVMDVXZGDLIAQ");
         if(g_toastCls){ g_toastField=cgfn(g_toastCls,"main"); g_mToast=gm(g_toastCls,"Log",1); }
         snprintf(b,sizeof(b),"v45: toast cls=%p field=%p log=%p\n", g_toastCls,g_toastField,g_mToast); log_app(b);
-        { void* cr=cf(img,"SFS.UI","DEOTNULUBFZWSSUA"); if(cr) g_tiField=cgfn(cr,"textInput"); }
+        { void* cr=cf(img,"SFS.UI","SJVABVPLSBWTHNZW"); if(cr){ g_tiField=cgfn(cr,"textInput"); g_v235MenuCls=cr; g_v235LoadingField=cgfn(cr,"loading");  g_v237LoadingField=g_v235LoadingField; } }
         snprintf(b,sizeof(b),"v44: TI cls=%p open=%p elem=%p field=%p anew=%p\n", g_tiCls,g_mTiOpen,g_mElement2,g_tiField,(void*)g_arrayNew); log_app(b);
-        g_popCls = cf(img,"","PKVTCUBZSQHIVNVO");
-        if(!g_popCls) g_popCls = cf(img,"SFS.UI","PKVTCUBZSQHIVNVO");
+        g_popCls = cf(img,"","RGVGKNIWAMSJSVLK");
+        if(!g_popCls) g_popCls = cf(img,"SFS.UI","RGVGKNIWAMSJSVLK");
         if(g_popCls){ g_popType = tgo(cgt(g_popCls)); g_mPopOpen = gm(g_popCls,"OnOpen",0);
             snprintf(b,sizeof(b),"v44: popupCls=%p type=%p OnOpen=%p\n", g_popCls, g_popType, g_mPopOpen); log_app(b); }
-        g_nojCls2 = cf(img,"","NOJZIZCFSEXSUEEX");
-        if(!g_nojCls2) g_nojCls2 = cf(img,"SFS.UI","NOJZIZCFSEXSUEEX");
+        g_nojCls2 = cf(img,"","AGYEIUAMPZTHSWGI");
+        if(!g_nojCls2) g_nojCls2 = cf(img,"SFS.UI","AGYEIUAMPZTHSWGI");
         if(g_nojCls2){ g_nojType2 = tgo(cgt(g_nojCls2));
             g_mOpenNoj    = g_gm(g_nojCls2,"Open",5);
             g_mDrawTitle2 = g_gm(g_nojCls2,"DrawTitle",1);
@@ -4679,8 +5083,8 @@ static void* worker(void* arg){
             snprintf(b,sizeof(b),"v43: noj cls=%p type=%p open=%p title=%p text=%p btn=%p\n", g_nojCls2,g_nojType2,g_mOpenNoj,g_mDrawTitle2,g_mDrawText3,g_mDrawFullBtn);
             log_app(b);
         } else log_app("v43: noj class NOT found\n");
-        g_modsCls=cf(img,"ModLoader.UI","NANBAJRHGSVEQBTQ");
-        if(!g_modsCls) g_modsCls=cf(img,"ModLoader","NANBAJRHGSVEQBTQ");
+        g_modsCls=cf(img,"ModLoader.UI","MVRXCWYUZAUOYLAR");
+        if(!g_modsCls) g_modsCls=cf(img,"ModLoader","MVRXCWYUZAUOYLAR");
         if(g_modsCls){
             void* (*par)(void*) = (void*(*)(void*))dlsym(h,"il2cpp_class_get_parent");
             void* bc=par?par(g_modsCls):NULL;
@@ -4694,7 +5098,7 @@ static void* worker(void* arg){
         g_mClassParent=(void*(*)(void*))dlsym(h,"il2cpp_class_get_parent");
         snprintf(b,sizeof(b),"v33: mainmenu cls=%p openCredits=%p mainField=%p\n",g_mmCls,g_mOpenCredits,g_mmMainField);
         log_app(b);
-        g_trCls=cf(img,"SFS.Translations","WRNLOFEPQTZANWYN");
+        g_trCls=cf(img,"SFS.Translations","KUKQQBOEBWNCEITG");
         if(g_trCls) g_trType=tgo(cgt(g_trCls));
         if(uiI){ void* lb=cf(uiI,"UnityEngine.UI","LayoutRebuilder");
                  g_mForceRebuild=lb?gm(lb,"ForceRebuildLayoutImmediate",1):NULL; }
@@ -4711,7 +5115,7 @@ static void* worker(void* arg){
     }
     {
         void* smCls=NULL; const char* ns2[]={"SFS.Input","SFS.UI","SFS",""};
-        for(int k=0;k<3&&!smCls;k++) smCls=cf(img,ns2[k],"VNDAREHWRIQNAAKC");
+        for(int k=0;k<3&&!smCls;k++) smCls=cf(img,ns2[k],"VCFWQFYZHUURMFWQ");
         if(!smCls){ log_app("v32: no screen manager\n"); return NULL; }
         void* upd=gm(smCls,"Update",0);
         if(!upd){ log_app("v32: no screen Update\n"); return NULL; }
@@ -4719,7 +5123,7 @@ static void* worker(void* arg){
         mp((void*)((uintptr_t)mi & ~(page-1)), page*2, PROT_READ|PROT_WRITE|PROT_EXEC);
         g_orig_update=mi[0]; mi[0]=(void*)hook_update;
         log_app("v32: armed (screen stack hook)\n");
-        { void* wt = cf(img,"SFS.World","VCQSQMYGGZECNBPE");
+        { void* wt = cf(img,"SFS.World","ZBECUPJXAVEOHNLR");
           if(wt){ void* upd2 = gm(wt,"Update",0);
             if(upd2){ void** mi2=(void**)upd2;
               mp((void*)((uintptr_t)mi2 & ~(page-1)), page*2, PROT_READ|PROT_WRITE|PROT_EXEC);
